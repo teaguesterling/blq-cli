@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.0.2
 
 ### Changed — an agent's first MCP call works, reads do not write, nothing hangs
 
