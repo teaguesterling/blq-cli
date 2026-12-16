@@ -132,8 +132,42 @@ class TestDebounceHandler:
         assert "/path/to/main.py" in called_files
         assert "/path/to/test_main.py" not in called_files
 
+    @staticmethod
+    def _events(count):
+        events = []
+        for i in range(count):
+            event = MagicMock()
+            event.is_directory = False
+            event.event_type = "modified"
+            event.src_path = f"/path/to/file{i}.py"
+            events.append(event)
+        return events
+
+    @staticmethod
+    def _fake_timers():
+        """Replace threading.Timer so the test, not the clock, decides when it fires."""
+        timers = []
+
+        class FakeTimer:
+            def __init__(self, interval, function):
+                self.function = function
+                self.cancelled = False
+                self.daemon = False
+                timers.append(self)
+
+            def start(self):
+                pass
+
+            def cancel(self):
+                self.cancelled = True
+
+        return timers, patch("blq.commands.watch_cmd.threading.Timer", FakeTimer)
+
     def test_debounce_batches_events(self):
-        """Multiple rapid events are batched into one callback."""
+        """Multiple rapid events are batched into one callback.
+
+        Timers are faked, so the result does not depend on runner speed.
+        """
         callback = MagicMock()
         handler = DebounceHandler(
             callback=callback,
@@ -141,23 +175,45 @@ class TestDebounceHandler:
             include_patterns=["*.py"],
             exclude_patterns=[],
         )
+        timers, fake = self._fake_timers()
 
-        # Fire multiple events rapidly
-        for i in range(5):
-            event = MagicMock()
-            event.is_directory = False
-            event.event_type = "modified"
-            event.src_path = f"/path/to/file{i}.py"
-            handler.on_any_event(event)
-            time.sleep(0.01)
+        with fake:
+            for event in self._events(5):
+                handler.on_any_event(event)
 
-        # Wait for debounce
-        time.sleep(0.1)
+        # Each event cancels the previous timer; only the last one is live.
+        assert [t.cancelled for t in timers] == [True, True, True, True, False]
+        callback.assert_not_called()
 
-        # Should be called once with all files
+        timers[-1].function()
+
         assert callback.call_count == 1
         called_files = callback.call_args[0][0]
         assert len(called_files) == 5
+
+    def test_debounce_fires_separately_after_slow_gap(self):
+        """A timer that fires between events gives two callbacks (slow runner case)."""
+        callback = MagicMock()
+        handler = DebounceHandler(
+            callback=callback,
+            debounce_ms=50,
+            include_patterns=["*.py"],
+            exclude_patterns=[],
+        )
+        timers, fake = self._fake_timers()
+        events = self._events(5)
+
+        with fake:
+            for event in events[:3]:
+                handler.on_any_event(event)
+            timers[-1].function()  # the gap exceeds the debounce
+            for event in events[3:]:
+                handler.on_any_event(event)
+        timers[-1].function()
+
+        assert callback.call_count == 2
+        assert len(callback.call_args_list[0][0][0]) == 3
+        assert len(callback.call_args_list[1][0][0]) == 2
 
     def test_ignores_directory_events(self):
         """Directory events are ignored."""
