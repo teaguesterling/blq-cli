@@ -295,6 +295,19 @@ that DuckDB does not class as `SELECT` (this includes `EXPLAIN` and a `PIVOT`
 with no `IN` list). The engine refuses writes, access to other files, extension
 loads and setting changes. A large query cannot spill to disk.
 
+A query has a time limit and a memory limit. At either limit, the call returns a
+one-line error. Set them in the user config:
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `mcp.query_timeout` | 30 | Whole seconds for one query, at most 86400 (0 = none) |
+| `mcp.query_memory_limit` | `1GB` | DuckDB `memory_limit`. On Linux the query process may grow by at most twice this |
+
+A memory limit is a size with a unit, such as `512MB`, up to the machine's
+memory. For a value that is not accepted, blq writes a warning and uses the
+default. Outside Linux only DuckDB's own limit applies, and a query can pass it.
+A result over 1,000,000 bytes is refused: add `LIMIT` or select fewer columns.
+
 ---
 
 ### history

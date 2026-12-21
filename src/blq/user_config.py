@@ -7,12 +7,49 @@ Manages global user preferences stored in ~/.config/blq/config.toml
 
 from __future__ import annotations
 
+import logging
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from blq.config_format import load_toml
+
+DEFAULT_QUERY_TIMEOUT = 30  # Seconds, for the MCP query tool; 0 = none
+DEFAULT_QUERY_MEMORY_LIMIT = "1GB"  # A DuckDB memory_limit value
+MAX_QUERY_TIMEOUT = 86400
+
+logger = logging.getLogger("blq-config")
+
+# DuckDB reads "-1" and "none" as no limit, so it cannot be asked what is a size
+_SIZE = re.compile(r"\s*(\d+(?:\.\d+)?)\s*([kmgt])(i?)b\s*", re.IGNORECASE)
+
+
+def is_query_timeout(value: Any) -> bool:
+    """A whole number of seconds, at most one day; 0 = none."""
+    return type(value) is int and 0 <= value <= MAX_QUERY_TIMEOUT
+
+
+def is_query_memory_limit(value: Any) -> bool:
+    """A size with a unit, such as 512MB, that this machine holds."""
+    match = _SIZE.fullmatch(value) if isinstance(value, str) else None
+    if not match:
+        return False
+    number, prefix, binary = match.groups()
+    size = float(number) * (1024 if binary else 1000) ** ("kmgt".index(prefix.lower()) + 1)
+    try:
+        installed: float = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (AttributeError, OSError, ValueError):
+        installed = float("inf")  # No sysconf on Windows
+    return bool(1000 <= size <= installed)
+
+
+def _checked(key: str, value: Any, valid: Any, default: Any) -> Any:
+    if valid(value):
+        return value
+    logger.warning(f"ignored mcp.{key} = {value!r} in the user config; using {default}")
+    return default
 
 
 @dataclass
@@ -82,6 +119,8 @@ class UserConfig:
     mcp_safe_mode: bool = False  # Default to safe mode
     mcp_auto_init: bool = True  # Create a private .bird/ on first MCP run/exec/register
     mcp_timeout: int = 1800  # Seconds, for MCP run/exec without their own; 0 = none
+    mcp_query_timeout: int = DEFAULT_QUERY_TIMEOUT
+    mcp_query_memory_limit: str = DEFAULT_QUERY_MEMORY_LIMIT
 
     # Storage preferences
     auto_prune: bool = False  # Enable automatic pruning
@@ -156,6 +195,8 @@ class UserConfig:
         mcp_safe_mode = False
         mcp_auto_init = True
         mcp_timeout = 1800
+        mcp_query_timeout = DEFAULT_QUERY_TIMEOUT
+        mcp_query_memory_limit = DEFAULT_QUERY_MEMORY_LIMIT
         auto_prune = False
         prune_days = 30
         max_runs = 0
@@ -216,6 +257,20 @@ class UserConfig:
                         mcp_auto_init = bool(mcp_section["auto_init"])
                     if "timeout" in mcp_section:
                         mcp_timeout = int(mcp_section["timeout"])
+                    if "query_timeout" in mcp_section:
+                        mcp_query_timeout = _checked(
+                            "query_timeout",
+                            mcp_section["query_timeout"],
+                            is_query_timeout,
+                            DEFAULT_QUERY_TIMEOUT,
+                        )
+                    if "query_memory_limit" in mcp_section:
+                        mcp_query_memory_limit = _checked(
+                            "query_memory_limit",
+                            mcp_section["query_memory_limit"],
+                            is_query_memory_limit,
+                            DEFAULT_QUERY_MEMORY_LIMIT,
+                        )
 
                 # Parse [storage] section
                 storage_section = data.get("storage", {})
@@ -269,6 +324,8 @@ class UserConfig:
             mcp_safe_mode=mcp_safe_mode,
             mcp_auto_init=mcp_auto_init,
             mcp_timeout=mcp_timeout,
+            mcp_query_timeout=mcp_query_timeout,
+            mcp_query_memory_limit=mcp_query_memory_limit,
             auto_prune=auto_prune,
             prune_days=prune_days,
             max_runs=max_runs,
@@ -341,6 +398,10 @@ class UserConfig:
             mcp_section["auto_init"] = self.mcp_auto_init
         if self.mcp_timeout != 1800:
             mcp_section["timeout"] = self.mcp_timeout
+        if self.mcp_query_timeout != DEFAULT_QUERY_TIMEOUT:
+            mcp_section["query_timeout"] = self.mcp_query_timeout
+        if self.mcp_query_memory_limit != DEFAULT_QUERY_MEMORY_LIMIT:
+            mcp_section["query_memory_limit"] = self.mcp_query_memory_limit
         if mcp_section:
             data["mcp"] = mcp_section
 

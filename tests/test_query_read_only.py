@@ -6,6 +6,7 @@ import duckdb
 import pytest
 
 from blq import serve
+from blq.user_config import UserConfig
 
 CANARY = "outside-the-database"
 
@@ -86,6 +87,16 @@ STATE = """
     UNION ALL SELECT 'sequence', coalesce(last_value::VARCHAR, 'unused') FROM duckdb_sequences()
     ORDER BY ALL
 """
+
+
+@pytest.fixture(autouse=True)
+def user_config(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+
+
+def test_the_user_config_is_isolated(tmp_path):
+    """A developer's config must not change what these tests see."""
+    assert UserConfig.config_path().is_relative_to(tmp_path)
 
 
 @pytest.fixture
