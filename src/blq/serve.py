@@ -2316,7 +2316,6 @@ def _diff_impl(
     """
     from blq.services.query import DiffRunError, query_diff
 
-
     if empty := _no_runs(
         root,
         summary={"run1_errors": 0, "run2_errors": 0, "fixed": 0, "new": 0, "unchanged": 0},
@@ -3621,7 +3620,7 @@ def diff(
     Args:
         run1: Baseline run, such as 4 or "test:4". Alone, it is the current run.
         run2: Current run. With no runs, compares the latest run with the
-              previous run of the same command.
+              previous run of the same command and source name.
 
         cwd: Workspace to act on. Falls back to the session's active_root,
              then to the server's own directory, which is announced on

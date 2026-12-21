@@ -141,7 +141,7 @@ The `>` marker indicates the line containing the event.
 ## diff - Compare Two Runs
 
 ```bash
-blq diff              # latest run against the previous run of the same command
+blq diff              # latest run against the previous run of the same command and name
 blq diff 5            # run 5 against the run before it
 blq diff test:4 test:5
 ```

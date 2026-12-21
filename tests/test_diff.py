@@ -396,3 +396,21 @@ def test_cli_diff_without_workspace(tmp_path, monkeypatch):
     assert result.returncode == 0, result.stderr
     assert result.stdout == "no runs yet; run `blq exec <command>`\n"
     assert not (tmp_path / ".bird").exists()
+
+
+def test_default_baseline_of_a_capture_has_the_same_name(initialized_project):
+    """Every capture stores the command `stdin`; only the name tells the jobs apart."""
+    for name in ("jobA", "jobB", "jobA"):
+        subprocess.run(
+            [sys.executable, "-m", "blq", "capture", "--name", name],
+            input=f"a.c:1:1: error: from_{name}\n",
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+
+    result = _blq("diff")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == "compared jobA:1 -> jobA:3\n"
+    assert result.stdout.startswith("fixed=0 new=0 unchanged=1;"), result.stdout

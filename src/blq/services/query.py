@@ -336,7 +336,9 @@ def _run_ref(run: dict[str, Any]) -> str:
 
 def _runs(storage: BlqStorage, clause: str, params: list[Any]) -> list[dict[str, Any]]:
     result = storage.connection.execute(
-        f"SELECT run_id, tag, command, exit_code, started_at FROM blq_load_runs() {clause}", params
+        "SELECT run_id, tag, source_name, command, exit_code, started_at "
+        f"FROM blq_load_runs() {clause}",
+        params,
     )
     columns = [d[0] for d in result.description]
     return [dict(zip(columns, row)) for row in result.fetchall()]
@@ -389,7 +391,8 @@ def _diff_pair(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Pick (baseline, current). One run alone is the current one.
 
-    A missing baseline is the previous run of the same command. There is no
+    A missing baseline is the previous run of the same command and source name
+    (every capture has the command `stdin`). There is no
     fallback: the errors of another command say nothing about this one.
     """
     from blq.services.refs import resolve_run_ref
@@ -415,8 +418,9 @@ def _diff_pair(
 
     previous = _runs(
         storage,
-        "WHERE run_id < ? AND command = ? ORDER BY run_id DESC LIMIT 1",
-        [current["run_id"], current["command"]],
+        "WHERE run_id < ? AND command = ? AND source_name IS NOT DISTINCT FROM ? "
+        "ORDER BY run_id DESC LIMIT 1",
+        [current["run_id"], current["command"], current["source_name"]],
     )
     if not previous:
         recent = _runs(storage, "ORDER BY run_id DESC LIMIT 5", [])

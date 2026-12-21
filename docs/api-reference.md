@@ -496,7 +496,7 @@ Filter syntax: `key=value` (exact), `key=v1,v2` (IN), `key~pattern` (ILIKE), `ke
 | `run1` | `int \| str \| None` | `None` | Baseline run serial or ref. Alone, it is the current run |
 | `run2` | `int \| str \| None` | `None` | Current run serial or ref |
 
-A missing baseline is the previous run of the same command.
+A missing baseline is the previous run of the same command and source name.
 
 **Returns:** `{runs, summary: {run1, run2, run1_errors, run2_errors, fixed, new, unchanged}, fixed: [{at, message}], new: [{at, message}]}`, plus `commands` when the two differ. `{error}` when a run is unknown, has no baseline, is not finished, or did not end cleanly and its errors cannot be counted.
 
