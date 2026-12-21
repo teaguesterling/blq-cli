@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- MCP `query` has a time limit (`mcp.query_timeout`, 30 s, 0 for none) and a
+  memory limit (`mcp.query_memory_limit`, 1GB). At either limit the call returns
+  a one-line error, and the server stays up. DuckDB does not spill to disk. On
+  Linux the query process may also grow by at most twice the memory limit,
+  which covers large values and large results. The CLI `sql`, `query` and
+  `filter` commands have no limit.
+
 ## v2.0.2
 
 ### Changed — an agent's first MCP call works, reads do not write, nothing hangs

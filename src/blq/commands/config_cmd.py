@@ -121,6 +121,22 @@ CONFIG_SCHEMA: dict[str, dict[str, Any]] = {
         "key": "timeout",
         "description": "MCP default run/exec timeout, seconds (0 = none)",
     },
+    "mcp.query_timeout": {
+        "type": "int",
+        "default": 30,
+        "attr": "mcp_query_timeout",
+        "section": "mcp",
+        "key": "query_timeout",
+        "description": "MCP query tool time limit, seconds (0 = none)",
+    },
+    "mcp.query_memory_limit": {
+        "type": "str",
+        "default": "1GB",
+        "attr": "mcp_query_memory_limit",
+        "section": "mcp",
+        "key": "query_memory_limit",
+        "description": "MCP query tool memory limit (DuckDB size, such as 512MB)",
+    },
     "storage.auto_prune": {
         "type": "bool",
         "default": False,
