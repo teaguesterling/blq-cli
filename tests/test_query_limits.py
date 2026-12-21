@@ -124,8 +124,9 @@ def test_a_hungry_query_fails_and_the_next_one_works(repo, tmp_path, case):
 
     result = serve._query_impl(sql=HUNGRY[case], root=str(repo))
 
+    # The engine refuses the allocation, or the child dies of it: both name the limit
     error = result.get("error", "")
-    assert error.startswith(f"query exceeded the {MEMORY} memory limit"), result
+    assert f"the {MEMORY} memory limit" in error, result
     assert "\n" not in error
     _next_call_works(repo)
 
