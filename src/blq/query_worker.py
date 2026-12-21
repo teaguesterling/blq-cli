@@ -47,6 +47,9 @@ LOCK_RETRIES = 8
 ORPHAN_GRACE = 2
 EXIT_TIMEOUT = 3
 
+# The server handles the result, where no limit of the child applies
+MAX_RESULT_BYTES = 1_000_000
+
 _UNITS = {"bytes": 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3, "TiB": 1024**4}
 
 
@@ -209,6 +212,13 @@ def main() -> None:
     result = _run(Path(request["lq_dir"]), request["sql"], request["limit"], memory_limit)
     try:
         payload = _encode_result(result)
+        if len(payload) > MAX_RESULT_BYTES:
+            error = (
+                f"query result is {len(payload)} bytes, over the {MAX_RESULT_BYTES} byte cap; "
+                "add LIMIT or select fewer columns"
+            )
+            result.clear()
+            payload = _encode_result({"error": error})
     except Exception:
         # The rows fit, and their encoded form does not
         result.clear()

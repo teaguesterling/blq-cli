@@ -288,8 +288,13 @@ one-line error. Set them in the user config:
 
 | Key | Default | Meaning |
 |-----|---------|---------|
-| `mcp.query_timeout` | 30 | Seconds for one query (0 = none) |
+| `mcp.query_timeout` | 30 | Whole seconds for one query, at most 86400 (0 = none) |
 | `mcp.query_memory_limit` | `1GB` | DuckDB `memory_limit`. On Linux the query process may grow by at most twice this |
+
+A memory limit is a size with a unit, such as `512MB`, up to the machine's
+memory. For a value that is not accepted, blq writes a warning and uses the
+default. Outside Linux only DuckDB's own limit applies, and a query can pass it.
+A result over 1,000,000 bytes is refused: add `LIMIT` or select fewer columns.
 
 ---
 

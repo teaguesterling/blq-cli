@@ -20,7 +20,12 @@ import subprocess
 import sys
 from typing import Any
 
-from blq.user_config import UserConfig
+from blq.user_config import (
+    MAX_QUERY_TIMEOUT,
+    UserConfig,
+    is_query_memory_limit,
+    is_query_timeout,
+)
 
 # Config schema: maps dotted keys to type and default
 # Default of None means dynamic default (computed at runtime)
@@ -244,6 +249,18 @@ def _parse_value(key: str, value: str) -> Any:
         raise ValueError(f"Unknown config key '{key}'")
 
     value_type = schema["type"]
+
+    if key == "mcp.query_timeout":
+        if not (value.isdecimal() and is_query_timeout(int(value))):
+            raise ValueError(
+                f"Invalid value '{value}' for {key}: "
+                f"a whole number of seconds, 0 to {MAX_QUERY_TIMEOUT} (0 = none)"
+            )
+    if key == "mcp.query_memory_limit" and not is_query_memory_limit(value):
+        raise ValueError(
+            f"Invalid value '{value}' for {key}: "
+            "a size with a unit, such as 512MB, no more than this machine's memory"
+        )
 
     if value_type == "bool":
         try:

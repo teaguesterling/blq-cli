@@ -1,12 +1,18 @@
 """The query tool stops SQL that takes too long or too much memory."""
 
+import argparse
 import os
+import re
 import subprocess
+import time
+from pathlib import Path
 
 import duckdb
 import pytest
 
 from blq import query_worker, serve
+from blq.commands import config_cmd
+from blq.config_format import tomllib
 from blq.user_config import UserConfig
 
 TIMEOUT = 5
@@ -199,3 +205,129 @@ def test_a_negative_timeout_is_not_accepted(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
 
     assert UserConfig.load().mcp_query_timeout == 30
+
+
+def _user_config(tmp_path, text):
+    (tmp_path / "xdg" / "blq" / "config.toml").write_text(text)
+
+
+def _config_set(key, value):
+    config_cmd._cmd_set(argparse.Namespace(key=key, value=value))
+
+
+@pytest.mark.parametrize(
+    "toml", ["true", "false", "0.5", "0.9", '"5"', '"abc"', "-1", "inf", "86401", "1e12"]
+)
+def test_a_bad_timeout_gives_the_default_and_one_warning(tmp_path, caplog, toml):
+    _user_config(tmp_path, f"[mcp]\nquery_timeout = {toml}\n")
+
+    config = UserConfig.load()
+
+    assert config.mcp_query_timeout == 30
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1, warnings
+    value = tomllib.loads(f"v = {toml}")["v"]
+    assert "mcp.query_timeout" in warnings[0] and repr(value) in warnings[0]
+    assert "\n" not in warnings[0]
+
+
+@pytest.mark.parametrize("seconds", [0, 1, 86400])
+def test_a_whole_number_of_seconds_is_accepted(tmp_path, caplog, seconds):
+    _config_set("mcp.query_timeout", str(seconds))
+
+    assert UserConfig.load().mcp_query_timeout == seconds
+    assert not caplog.records
+
+
+@pytest.mark.parametrize("value", ["0.5", "false", "-1", "inf", "86401"])
+def test_config_set_refuses_a_bad_timeout(tmp_path, value):
+    before = UserConfig.config_path().read_text()
+
+    with pytest.raises(SystemExit):
+        _config_set("mcp.query_timeout", value)
+
+    assert UserConfig.config_path().read_text() == before
+
+
+@pytest.mark.parametrize("toml", ['"abc"', '"0.5"', "inf"])
+def test_a_bad_timeout_does_not_drop_later_settings(tmp_path, toml):
+    _user_config(
+        tmp_path,
+        f'[mcp]\nquery_timeout = {toml}\nquery_memory_limit = "200MB"\n[storage]\nprune_days = 7\n',
+    )
+
+    config = UserConfig.load()
+
+    assert (config.mcp_query_memory_limit, config.prune_days) == ("200MB", 7)
+
+
+BAD_SIZES = [
+    '"-1"',
+    '"none"',
+    '"garbage"',
+    '"500000000"',
+    "500000000",
+    "true",
+    '"0MB"',
+    '"1B"',
+    '"80%"',
+    '"1000000TB"',
+]
+
+
+@pytest.mark.parametrize("toml", BAD_SIZES)
+def test_a_bad_memory_limit_gives_the_default_and_one_warning(repo, tmp_path, caplog, toml):
+    _user_config(tmp_path, f"[mcp]\nquery_memory_limit = {toml}\n")
+
+    config = UserConfig.load()
+
+    assert config.mcp_query_memory_limit == "1GB"
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1, warnings
+    value = tomllib.loads(f"v = {toml}")["v"]
+    assert "mcp.query_memory_limit" in warnings[0] and repr(value) in warnings[0]
+    _next_call_works(repo)
+
+
+@pytest.mark.parametrize("size", ["200MB", "1.5GiB", "512 mib"])
+def test_a_memory_size_is_accepted(tmp_path, caplog, size):
+    _config_set("mcp.query_memory_limit", size)
+
+    assert UserConfig.load().mcp_query_memory_limit == size
+    assert not caplog.records
+
+
+@pytest.mark.parametrize("value", ["-1", "none", "garbage", "500000000", "1000000TB"])
+def test_config_set_refuses_a_bad_memory_limit(tmp_path, value):
+    before = UserConfig.config_path().read_text()
+
+    with pytest.raises(SystemExit):
+        _config_set("mcp.query_memory_limit", value)
+
+    assert UserConfig.config_path().read_text() == before
+
+
+def test_a_large_result_is_refused_and_the_server_answers(repo, tmp_path):
+    """The server handles the result, so no limit on the child protects it."""
+    timeout = 30
+    _user_config(tmp_path, f"[mcp]\nquery_timeout = {timeout}\n")
+    start = time.monotonic()
+
+    result = serve._query_impl(sql="SELECT i FROM range(3000000) t(i) /* LIMIT */", root=str(repo))
+
+    assert time.monotonic() - start < timeout + 5
+    error = result.get("error", "")
+    assert re.fullmatch(
+        r"query result is \d+ bytes, over the 1000000 byte cap; "
+        r"add LIMIT or select fewer columns",
+        error,
+    ), (error, len(result["rows"]))
+    _next_call_works(repo)
+
+
+def test_the_docs_say_what_other_systems_do_not_bound():
+    docs = (Path(__file__).parent.parent / "docs" / "mcp.md").read_text()
+
+    assert "Outside Linux only DuckDB's own limit applies, and a query can pass it." in " ".join(
+        docs.split()
+    )
