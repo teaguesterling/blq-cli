@@ -251,13 +251,18 @@ Compare errors between two runs.
 {"run1": 4, "run2": 5}
 ```
 
+Both runs are optional, and a ref such as `"test:4"` works. One run alone is
+compared with the earlier run of the same command. With no runs, the latest run
+is compared the same way.
+
 **Returns:**
 
 ```json
 {
-  "summary": {"run1_errors": 1, "run2_errors": 3, "fixed": 1, "new": 3, "unchanged": 0},
-  "fixed": [{"ref_file": "src/old.c", "message": "unused variable"}],
-  "new": [{"ref": "5:1", "ref_file": "tests/test_auth.py", "message": "AssertionError..."}]
+  "runs": ["test:4", "test:5"],
+  "summary": {"run1_errors": 1, "run2_errors": 1, "fixed": 1, "new": 1, "unchanged": 0},
+  "fixed": [{"at": "src/old.c:12", "message": "unused variable"}],
+  "new": [{"at": "tests/test_auth.py::test_login", "message": "AssertionError..."}]
 }
 ```
 

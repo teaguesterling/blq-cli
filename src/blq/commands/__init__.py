@@ -18,6 +18,7 @@ from blq.commands.hooks_cmd import (
 from blq.commands.init_cmd import cmd_init
 from blq.commands.management import (
     cmd_completions,
+    cmd_diff,
     cmd_errors,
     cmd_events,
     cmd_formats,
@@ -76,6 +77,7 @@ __all__ = [
     "cmd_info",
     "cmd_output",
     "cmd_events",
+    "cmd_diff",
     "cmd_errors",
     "cmd_warnings",
     "cmd_history",

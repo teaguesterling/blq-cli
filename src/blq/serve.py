@@ -506,6 +506,7 @@ class OutputResult(TypedDict, total=False):
 
 
 class DiffResult(TypedDict, total=False):
+    runs: list[str]
     new: list[dict[str, Any]]
     fixed: list[dict[str, Any]]
     summary: dict[str, Any]
@@ -2273,19 +2274,22 @@ def _history_impl(
         return {"runs": []}
 
 
-def _diff_impl(run1: int, run2: int, *, root: str | None) -> dict[str, Any]:
+def _diff_impl(
+    run1: int | str | None, run2: int | str | None, *, root: str | None
+) -> dict[str, Any]:
     """Implementation of diff command.
 
     Args:
-        run1: First run serial number (baseline)
-        run2: Second run serial number (comparison)
+        run1: Baseline run (serial or ref). Alone, it is the current run.
+        run2: Comparison run (serial or ref)
     """
+    from blq.services.query import DiffRunError, query_diff
+
     try:
         storage = _get_storage(root=root)
-
-        from blq.services.query import query_diff
-
         return query_diff(storage, run1, run2)
+    except DiffRunError as e:
+        return {"error": str(e)}
     except FileNotFoundError:
         return {
             "summary": {"run1_errors": 0, "run2_errors": 0, "fixed": 0, "new": 0, "unchanged": 0},
@@ -3559,23 +3563,32 @@ def history(
 
 
 @mcp.tool()
-def diff(run1: int, run2: int, cwd: str | None = None) -> DiffResult:
-    """Compare errors between two runs.
+def diff(
+    run1: int | str | None = None, run2: int | str | None = None, cwd: str | None = None
+) -> DiffResult:
+    """Errors that are new and fixed between two runs.
 
     Args:
-        run1: First run serial number (baseline)
-        run2: Second run serial number (comparison)
+        run1: Baseline run, such as 4 or "test:4". Alone, it is the current run.
+        run2: Current run. With no runs, compares the latest run with the
+              previous run of the same command.
 
         cwd: Workspace to act on. Falls back to the session's active_root,
              then to the server's own directory, which is announced on
              stderr. Pass it to name the workspace on purpose.
     Returns:
-        Diff summary with fixed and new errors
+        Counts, then each new and fixed error as {at, message}
     """
+    from blq.services.query import diff_item
+
     root = _require_root(cwd)
     _check_workspace_policy("diff", root)
 
-    return cast("DiffResult", _diff_impl(run1, run2, root=root))
+    result = _diff_impl(run1, run2, root=root)
+    for key in ("new", "fixed"):
+        if key in result:
+            result[key] = [diff_item(event) for event in result[key]]
+    return cast("DiffResult", result)
 
 
 @mcp.tool()

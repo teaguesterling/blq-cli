@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Fixed — `diff` returns the real difference
+
+- MCP `diff` returned all zeros for every pair of runs. It now matches errors
+  on fingerprint, test name and file, so tests that fail with the same message
+  stay separate.
+- Each item in `new` and `fixed` is `{at, message}`. The result names the runs
+  it compared.
+- The run numbers are optional and accept refs such as `test:2`. An unknown run
+  or a failed query is an error, not zeros.
+- New CLI verb: `blq diff [A] [B]`.
+
 ## v2.0.2
 
 ### Changed — an agent's first MCP call works, reads do not write, nothing hangs

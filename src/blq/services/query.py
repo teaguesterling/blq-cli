@@ -326,91 +326,143 @@ def query_events(
     return {"events": events, "total_count": total_count}
 
 
-def query_diff(storage: BlqStorage, run1: int, run2: int) -> dict[str, Any]:
-    """Compare errors between two runs using fingerprints.
+class DiffRunError(ValueError):
+    """A run given to `diff` does not exist, or has nothing to compare with."""
+
+
+def _run_ref(run: dict[str, Any]) -> str:
+    return f"{run['tag']}:{run['run_id']}" if run["tag"] else str(run["run_id"])
+
+
+def _runs(storage: BlqStorage, clause: str, params: list[Any]) -> list[dict[str, Any]]:
+    result = storage.connection.execute(
+        f"SELECT run_id, tag, source_name, command FROM blq_load_runs() {clause}", params
+    )
+    columns = [d[0] for d in result.description]
+    return [dict(zip(columns, row)) for row in result.fetchall()]
+
+
+def _bad_run(storage: BlqStorage, problem: str) -> DiffRunError:
+    runs = _runs(storage, "ORDER BY run_id DESC", [])
+    if not runs:
+        return DiffRunError(f"{problem}: no runs yet")
+    latest = ", ".join(_run_ref(r) for r in reversed(runs[:10]))
+    return DiffRunError(f"{problem}; valid runs ({len(runs)}, latest last): {latest}")
+
+
+def _diff_pair(
+    storage: BlqStorage, run1: int | str | None, run2: int | str | None
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Pick (baseline, current). One run alone is the current one.
+
+    A missing baseline is the previous run of the same source. A run of the
+    same command wins, because ad-hoc runs share a source name such as
+    `python3`.
+    """
+    from blq.services.refs import resolve_run_ref
+
+    def resolve(ref: int | str) -> dict[str, Any]:
+        run = resolve_run_ref(storage, str(ref))
+        if run is None:
+            raise _bad_run(storage, f"unknown run '{ref}'")
+        return run
+
+    if run1 is not None and run2 is not None:
+        return resolve(run1), resolve(run2)
+
+    given = run1 if run1 is not None else run2
+    if given is not None:
+        current = resolve(given)
+    else:
+        latest = _runs(storage, "ORDER BY run_id DESC LIMIT 1", [])
+        if not latest:
+            raise _bad_run(storage, "nothing to compare")
+        current = latest[0]
+
+    previous = _runs(
+        storage,
+        "WHERE run_id < ? AND source_name IS NOT DISTINCT FROM ? "
+        "ORDER BY (command = ?) DESC, run_id DESC LIMIT 1",
+        [current["run_id"], current["source_name"], current["command"]],
+    )
+    if not previous:
+        raise _bad_run(storage, f"no earlier run to compare with {_run_ref(current)}")
+    return previous[0], current
+
+
+def diff_item(event: dict[str, Any]) -> dict[str, str]:
+    """The short form of one error: where it is, and what it says."""
+    ref_file, test_name = event.get("ref_file"), event.get("test_name")
+    if test_name:
+        at = f"{ref_file}::{test_name}" if ref_file else str(test_name)
+    elif ref_file and event.get("ref_line"):
+        at = f"{ref_file}:{event['ref_line']}"
+    else:
+        at = str(ref_file or "")
+    lines = (event.get("message") or "").strip().splitlines()
+    item = {"at": at, "message": lines[0][:200] if lines else ""}
+    return {key: value for key, value in item.items() if value}
+
+
+def query_diff(
+    storage: BlqStorage, run1: int | str | None = None, run2: int | str | None = None
+) -> dict[str, Any]:
+    """Compare the errors of two runs.
+
+    Errors match on fingerprint, test name and file. The fingerprint alone
+    is shared by tests that fail with the same message; the line is left out
+    so that moved code is not a new error. Equal errors are counted, not
+    merged.
 
     Args:
         storage: BlqStorage instance
-        run1: Serial number of the baseline run
-        run2: Serial number of the comparison run
+        run1: Baseline run (serial or ref). Alone, it is the current run.
+        run2: Comparison run (serial or ref)
 
     Returns a dict with:
+        runs: [baseline ref, current ref]
         summary: {run1_errors, run2_errors, fixed, new, unchanged}
         fixed: list of event dicts present in run1 but not run2
         new: list of event dicts present in run2 but not run1
 
-    Returns dict with empty summary and lists on error.
+    Raises:
+        DiffRunError: a run is unknown, or there is no baseline for it.
     """
-    _empty: dict[str, Any] = {
-        "summary": {
-            "run1_errors": 0,
-            "run2_errors": 0,
-            "fixed": 0,
-            "new": 0,
-            "unchanged": 0,
-        },
-        "fixed": [],
-        "new": [],
-    }
+    baseline, current = _diff_pair(storage, run1, run2)
 
-    try:
-        conn = storage.connection
-
-        # Fetch errors from each run keyed by fingerprint
-        error_sql = """
-            SELECT
-                fingerprint,
-                ref_file,
-                ref_line,
-                message,
-                code,
-                ref
+    def errors(run: dict[str, Any]) -> dict[tuple, list[dict[str, Any]]]:
+        result = storage.connection.execute(
+            """
+            SELECT fingerprint, test_name, ref_file, ref_line, message, code, ref
             FROM blq_load_events()
-            WHERE run_id = ?
+            WHERE run_serial = ?
               AND severity = 'error'
-            ORDER BY ref_file, ref_line
-        """
-        columns_result = conn.execute(error_sql, [run1])
-        columns = [d[0] for d in columns_result.description]
-        run1_rows = columns_result.fetchall()
-
-        columns_result2 = conn.execute(error_sql, [run2])
-        run2_rows = columns_result2.fetchall()
-
-        run1_by_fp: dict[str | None, dict[str, Any]] = {}
-        for row in run1_rows:
+            ORDER BY event_id
+            """,
+            [run["run_id"]],
+        )
+        columns = [d[0] for d in result.description]
+        by_key: dict[tuple, list[dict[str, Any]]] = {}
+        for row in result.fetchall():
             data = dict(zip(columns, row))
-            fp = data.get("fingerprint")
-            run1_by_fp[fp] = data
+            key = (data["fingerprint"] or data["message"], data["test_name"], data["ref_file"])
+            by_key.setdefault(key, []).append(data)
+        return by_key
 
-        run2_by_fp: dict[str | None, dict[str, Any]] = {}
-        for row in run2_rows:
-            data = dict(zip(columns, row))
-            fp = data.get("fingerprint")
-            run2_by_fp[fp] = data
+    before, after = errors(baseline), errors(current)
+    fixed = [e for key, events in before.items() for e in events[len(after.get(key, [])) :]]
+    new = [e for key, events in after.items() for e in events[len(before.get(key, [])) :]]
+    run1_errors = sum(map(len, before.values()))
 
-        run1_fps = set(run1_by_fp.keys())
-        run2_fps = set(run2_by_fp.keys())
-
-        fixed_fps = run1_fps - run2_fps
-        new_fps = run2_fps - run1_fps
-        unchanged_fps = run1_fps & run2_fps
-
-        fixed_events = [run1_by_fp[fp] for fp in sorted(fixed_fps, key=str)]
-        new_events = [run2_by_fp[fp] for fp in sorted(new_fps, key=str)]
-
-        return {
-            "summary": {
-                "run1_errors": len(run1_fps),
-                "run2_errors": len(run2_fps),
-                "fixed": len(fixed_fps),
-                "new": len(new_fps),
-                "unchanged": len(unchanged_fps),
-            },
-            "fixed": fixed_events,
-            "new": new_events,
-        }
-
-    except Exception:
-        log.debug("query_diff: failed to compute diff", exc_info=True)
-        return _empty
+    return {
+        "runs": [_run_ref(baseline), _run_ref(current)],
+        "summary": {
+            "run1_errors": run1_errors,
+            "run2_errors": sum(map(len, after.values())),
+            "fixed": len(fixed),
+            "new": len(new),
+            "unchanged": run1_errors - len(fixed),
+        },
+        "fixed": fixed,
+        "new": new,
+    }

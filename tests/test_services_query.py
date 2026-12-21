@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import sys
 
+import pytest
+
 from blq.services.query import (
+    DiffRunError,
     _build_run_ref,
     _compute_status,
     query_diff,
@@ -259,8 +262,7 @@ class TestQueryDiff:
         assert result["fixed"] == []
         assert result["new"] == []
 
-    def test_invalid_run_returns_empty(self, initialized_project):
+    def test_invalid_run_is_an_error_not_zeros(self, initialized_project):
         storage = _open_storage()
-        result = query_diff(storage, 9999, 9998)
-        assert result["summary"]["run1_errors"] == 0
-        assert result["summary"]["run2_errors"] == 0
+        with pytest.raises(DiffRunError, match="unknown run '9999'"):
+            query_diff(storage, 9999, 9998)
