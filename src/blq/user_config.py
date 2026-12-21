@@ -90,6 +90,7 @@ class UserConfig:
         [storage]
         auto_prune = false        # Enable automatic pruning
         prune_days = 30           # Auto-prune logs older than N days
+        max_log_mb = 200          # Stored logs of runs, oldest removed first; 0 = unlimited
 
         [hooks]
         auto_claude_code = false  # Auto-install Claude Code hooks with mcp install
@@ -127,6 +128,7 @@ class UserConfig:
     prune_days: int = 30  # Auto-prune logs older than N days
     max_runs: int = 0  # Per source, 0 = unlimited
     max_size_mb: int = 0  # Total output size, 0 = unlimited
+    max_log_mb: int = 200  # Stored run logs, oldest removed first, 0 = unlimited
     prune_interval_minutes: int = 60  # Min minutes between auto-prunes
 
     # Hooks preferences
@@ -201,6 +203,7 @@ class UserConfig:
         prune_days = 30
         max_runs = 0
         max_size_mb = 0
+        max_log_mb = 200
         prune_interval_minutes = 60
         hooks_auto_claude_code = False
         hooks_record_commands = False
@@ -283,6 +286,8 @@ class UserConfig:
                         max_runs = int(storage_section["max_runs"])
                     if "max_size_mb" in storage_section:
                         max_size_mb = int(storage_section["max_size_mb"])
+                    if "max_log_mb" in storage_section:
+                        max_log_mb = int(storage_section["max_log_mb"])
                     if "prune_interval_minutes" in storage_section:
                         prune_interval_minutes = int(storage_section["prune_interval_minutes"])
 
@@ -330,6 +335,7 @@ class UserConfig:
             prune_days=prune_days,
             max_runs=max_runs,
             max_size_mb=max_size_mb,
+            max_log_mb=max_log_mb,
             prune_interval_minutes=prune_interval_minutes,
             hooks_auto_claude_code=hooks_auto_claude_code,
             hooks_record_commands=hooks_record_commands,
@@ -415,6 +421,8 @@ class UserConfig:
             storage_section["max_runs"] = self.max_runs
         if self.max_size_mb != 0:
             storage_section["max_size_mb"] = self.max_size_mb
+        if self.max_log_mb != 200:
+            storage_section["max_log_mb"] = self.max_log_mb
         if self.prune_interval_minutes != 60:
             storage_section["prune_interval_minutes"] = self.prune_interval_minutes
         if storage_section:

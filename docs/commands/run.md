@@ -137,6 +137,7 @@ terminal, it prints a short report when the command ends:
 
 ```console
 $ blq run build | cat
+RUN ref=build:1 log: blq output build:1
 FAIL exit=2 errors=23 warnings=0 ref=build:1
 alpha.c: 9
 beta.c: 8
@@ -149,7 +150,8 @@ alpha.c:3:5: 'thing' undeclared
 
 A log that is shorter than its report is printed whole, with the first line of
 the report after it. The exit code is the command's. Use `--raw` for the raw log,
-and `blq output REF` to read the log of a run.
+and `blq output REF` to read the log of a run. The first line, `RUN ref=...`,
+is printed before the command starts, so a run that is killed still names its log.
 
 ## Verbosity Control
 

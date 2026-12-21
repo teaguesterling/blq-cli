@@ -256,6 +256,7 @@ def _execute_with_live_output(
     no_lock: bool = False,
     wait_lock: int | None = None,
     slurm: bool | dict[str, Any] | None = None,
+    announce: bool = False,
 ) -> RunResult:
     """Execute command with live output streaming (attempts/outcomes pattern).
 
@@ -278,6 +279,8 @@ def _execute_with_live_output(
         config: BlqConfig with project settings
         format_hint: Log format hint for parsing
         quiet: If True, don't stream command output to stdout
+        announce: If True, print the run ref and the log command before the command
+            starts, and a status line if a signal ends it
         keep_raw: If True, save raw log output to blob storage
         error_limit: Maximum number of errors to include in result
         session_id: Optional session ID for grouping related runs
@@ -423,7 +426,18 @@ def _execute_with_live_output(
             executor = SlurmExecutor(route, policy, quiet=quiet, live_output_path=live_output_path)
 
         # Run the pipeline: prepare -> execute -> collect
-        exec_result = run_pipeline(cmd_spec, ordered, executor)
+        ref = f"{source_name}:{run_id}"
+        if announce:
+            sys.stdout.write(f"RUN ref={ref} log: blq output {ref}\n")
+            sys.stdout.flush()
+        try:
+            exec_result = run_pipeline(cmd_spec, ordered, executor)
+        except (KeyboardInterrupt, SystemExit) as stop:
+            if announce:
+                code = 130 if isinstance(stop, KeyboardInterrupt) else stop.code
+                sys.stdout.write(f"KILLED exit={code} ref={ref} log: blq output {ref}\n")
+                sys.stdout.flush()
+            raise
 
         # Update PID in live metadata (filesystem) and DB
         if exec_result.pid is not None:
@@ -684,6 +698,7 @@ def _execute_command(
     no_lock: bool = False,
     wait_lock: int | None = None,
     slurm: bool | dict[str, Any] | None = None,
+    announce: bool = False,
 ) -> RunResult:
     """Execute a command and capture its output.
 
@@ -731,6 +746,7 @@ def _execute_command(
             no_lock=no_lock,
             wait_lock=wait_lock,
             slurm=slurm,
+            announce=announce,
         )
 
     # Legacy parquet mode - write everything at the end
@@ -1384,6 +1400,7 @@ def cmd_run(args: argparse.Namespace) -> None:
             config=config,
             format_hint=format_hint,
             quiet=quiet or report,
+            announce=report,
             keep_raw=True if keep_raw else None,
             error_limit=sys.maxsize if report else args.error_limit,
             capture_env_vars=capture_env_vars,
@@ -1416,7 +1433,8 @@ def cmd_run(args: argparse.Namespace) -> None:
                 result, source_name, show_events=True, max_events=10, compact=compact
             )
 
-    # Check if auto-prune should run
+    # Keep the stored logs under their limit, then check if auto-prune should run
+    _trim_stored_logs(config, user_config)
     _maybe_auto_prune(config, user_config)
 
     sys.exit(result.exit_code)
@@ -1483,6 +1501,27 @@ def _mark_pruned(lq_dir: Path) -> None:
     try:
         stamp_file.write_text(datetime.now().isoformat())
     except OSError:
+        pass
+
+
+def _trim_stored_logs(config: BlqConfig, user_config) -> None:
+    """Keep the stored run logs under max_log_mb, oldest first. Runs and events stay."""
+    try:
+        if not config.use_bird:
+            return
+        limit = user_config.max_log_mb
+        project_limit = config.storage_config.get("max_log_mb")
+        if project_limit is not None:
+            limit = int(project_limit)
+        if limit <= 0:
+            return
+
+        from blq.storage import BlqStorage
+
+        with BlqStorage.open(config.lq_dir) as store:
+            store.prune_logs_by_size(limit)
+    except Exception:
+        # Don't let pruning errors affect command execution
         pass
 
 
@@ -1609,6 +1648,7 @@ def cmd_exec(args: argparse.Namespace) -> None:
         config=config,
         format_hint=args.format,
         quiet=quiet or report,
+        announce=report,
         keep_raw=True if keep_raw else None,
         error_limit=sys.maxsize if report else args.error_limit,
         timeout=timeout,
@@ -1631,7 +1671,8 @@ def cmd_exec(args: argparse.Namespace) -> None:
                 result, source_name, show_events=True, max_events=10, compact=compact
             )
 
-    # Check if auto-prune should run
+    # Keep the stored logs under their limit, then check if auto-prune should run
+    _trim_stored_logs(config, user_config)
     _maybe_auto_prune(config, user_config)
 
     sys.exit(result.exit_code)

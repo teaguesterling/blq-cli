@@ -575,6 +575,11 @@ def main() -> None:
         metavar="N",
         help="Cut the result at N bytes, 0 for no limit (default: 16000)",
     )
+    p_events.add_argument(
+        "--all-fields",
+        action="store_true",
+        help="Give every field of an event, not the short columns",
+    )
     p_events.set_defaults(func=cmd_events)
 
     # errors (alias for events --severity error)
@@ -602,6 +607,11 @@ def main() -> None:
         metavar="N",
         help="Cut the result at N bytes, 0 for no limit (default: 16000)",
     )
+    p_errors.add_argument(
+        "--all-fields",
+        action="store_true",
+        help="Give every field of an event, not the short columns",
+    )
     p_errors.set_defaults(func=cmd_errors)
 
     # warnings (alias for events --severity warning)
@@ -627,6 +637,11 @@ def main() -> None:
         default=16000,
         metavar="N",
         help="Cut the result at N bytes, 0 for no limit (default: 16000)",
+    )
+    p_warnings.add_argument(
+        "--all-fields",
+        action="store_true",
+        help="Give every field of an event, not the short columns",
     )
     p_warnings.set_defaults(func=cmd_warnings)
 

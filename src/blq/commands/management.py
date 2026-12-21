@@ -499,8 +499,8 @@ def _show_stored_output(
 
     if not content_bytes:
         print(
-            f"no log stored for {ref}: it printed nothing, or was recorded without one "
-            "(rerun with `blq exec --keep-raw`)"
+            f"no log stored for {ref}: it printed nothing, was recorded without one, or lost it "
+            "to the max_log_mb limit (rerun with `blq exec --keep-raw`)"
         )
         return
 
@@ -522,6 +522,10 @@ def _show_stored_output(
             return
         if grep_pattern:
             command += f" --grep {shlex.quote(grep_pattern)}"
+            if grep_context:
+                command += f" -C {grep_context}"
+            if not grep_case_insensitive:
+                command += " --no-ignore-case"
         else:
             command += f" --lines {shlex.quote(lines_spec or '')}"
     else:
@@ -907,8 +911,8 @@ def _print_events(
     note = ""
     if shown < len(data):
         note = (
-            f"{shown} of {total} shown: name a run (blq {verb} REF), lower -n, "
-            "or filter (blq query -f \"ref_file='PATH'\")"
+            f"{shown} of {total} shown: name a run (blq {verb} REF), lower -n, raise "
+            "--max-bytes (0 for no limit), or filter (blq query -f \"ref_file='PATH'\")"
         )
     elif shown < total:
         where = f" {source}" if source else ""
@@ -986,7 +990,9 @@ def cmd_events(args: argparse.Namespace) -> None:
             LIMIT {limit}
         """).df()
 
-        data = [short_event(row) for row in result.to_dict(orient="records")]
+        data = result.to_dict(orient="records")
+        if not getattr(args, "all_fields", False):
+            data = [short_event(row) for row in data]
         total = len(data)
         if len(data) >= limit:
             count = store.sql(f"SELECT COUNT(*) FROM blq_load_events() WHERE {where}").fetchone()

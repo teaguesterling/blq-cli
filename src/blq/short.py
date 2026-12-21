@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 LISTING_BYTES = 16_000
 OUTPUT_BYTES = 8_000
 OUTPUT_LINES = 50
+TAIL_LINES = 10
 EVENT_COLUMNS = ("ref", "severity", "ref_file", "ref_line", "ref_column", "test_name", "message")
 
 
@@ -67,10 +68,16 @@ def run_report(result: RunResult, source_name: str, limit: int, warnings: bool =
     out += [f"{count}x {message}" for message, count in repeated.most_common(5) if count > 1]
 
     log_lines = result.log.splitlines()
-    if not listed:
-        if result.exit_code != 0:
-            out += [_clip(line.rstrip()) for line in log_lines[-20:]]
-        if warned:
+    failed = result.exit_code != 0
+    if failed:
+        # What the parser did not list can hold the cause: show the end of the log,
+        # unless each of those lines is an error already listed.
+        tail = [line.rstrip() for line in log_lines[-TAIL_LINES:]]
+        messages = [m for m in (_first_line(e.message) for e in listed) if m]
+        if not all(any(m in line for m in messages) for line in tail):
+            out += [_clip(line) for line in tail]
+    if not listed or failed:
+        if not listed and warned:
             out.append(f"{warned} warnings: blq warnings {ref}")
         if log_lines:
             out.append(f"{len(log_lines)} log lines: blq output {ref}")
@@ -165,8 +172,10 @@ def bounded_log(
     if not from_start:
         kept.reverse()
     need = sum(_size(line) + 1 for line in shown) + 200
+    # the same line limit as this call, so that the named command returns what the note says
+    limit = f" --head {head}" if head else f" --tail {tail}" if tail else ""
     note = (
         f"cut at {max_bytes} bytes, {len(kept)} of {total} lines: "
-        f"{command} --max-bytes {need} (or --grep PATTERN)"
+        f"{command}{limit} --max-bytes {need} (or --grep PATTERN)"
     )
     return "".join(f"{line}\n" for line in [*kept, note])
