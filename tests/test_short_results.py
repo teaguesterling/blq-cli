@@ -257,3 +257,15 @@ def test_failed_test_is_named_by_an_id_that_can_be_run(project):
     assert any(
         line.startswith("test_thing.py::test_broken: ") for line in done.stdout.splitlines()
     ), done.stdout
+
+
+def test_output_that_finds_nothing_names_the_next_command(project):
+    exec_build(project)
+
+    no_match = blq(project, "output", "make:1", "-g", "zzz-absent")
+    no_run = blq(project, "output", "make:9")
+
+    assert no_match.stdout.splitlines() == [
+        "no line matched; the end of the log: blq output make:1"
+    ]
+    assert "blq history" in no_run.stderr

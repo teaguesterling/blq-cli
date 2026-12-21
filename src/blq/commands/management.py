@@ -199,7 +199,7 @@ def cmd_info(args: argparse.Namespace) -> None:
                 """).df()
 
             if attempt_result.empty:
-                print(f"Run {ref_arg} not found", file=sys.stderr)
+                print(f"Run {ref_arg} not found; list the runs: blq history", file=sys.stderr)
                 sys.exit(1)
 
             run_data = attempt_result.to_dict(orient="records")[0]
@@ -517,6 +517,9 @@ def _show_stored_output(
             elif lines_spec:
                 _show_lines_with_read_lines(content, lines_spec)
         lines = selected.getvalue().splitlines()
+        if lines == ["(no matches found)"]:
+            print(f"no line matched; the end of the log: blq output {ref}")
+            return
         if grep_pattern:
             command += f" --grep {shlex.quote(grep_pattern)}"
         else:
@@ -650,7 +653,7 @@ def cmd_output(args: argparse.Namespace) -> None:
             """).df()
 
             if attempt_result.empty:
-                print(f"Run {ref_arg} not found", file=sys.stderr)
+                print(f"Run {ref_arg} not found; list the runs: blq history", file=sys.stderr)
                 sys.exit(1)
 
             run_data = attempt_result.to_dict(orient="records")[0]
