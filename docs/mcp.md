@@ -253,14 +253,21 @@ Compare errors between two runs.
 
 Both runs are optional, and a ref such as `"test:4"` works. One run alone is
 compared with the earlier run of the same command. With no runs, the latest run
-is compared the same way.
+is compared the same way. If there is no such run, the result is an error that
+lists the last runs.
+
+The result is also an error when a run has no exit code, was stopped, or failed
+with no parsed errors. Its errors are unknown, so nothing is reported as fixed.
+
+When only some of several equal errors changed, one item stands for them, with
+a count and no line: `{"at": "a.c", "message": "1 of 3: 'y' undeclared"}`.
 
 **Returns:**
 
 ```json
 {
   "runs": ["test:4", "test:5"],
-  "summary": {"run1_errors": 1, "run2_errors": 1, "fixed": 1, "new": 1, "unchanged": 0},
+  "summary": {"run1": "FAIL exit=1", "run2": "FAIL exit=1", "run1_errors": 1, "run2_errors": 1, "fixed": 1, "new": 1, "unchanged": 0},
   "fixed": [{"at": "src/old.c:12", "message": "unused variable"}],
   "new": [{"at": "tests/test_auth.py::test_login", "message": "AssertionError..."}]
 }

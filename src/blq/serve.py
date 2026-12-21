@@ -507,6 +507,7 @@ class OutputResult(TypedDict, total=False):
 
 class DiffResult(TypedDict, total=False):
     runs: list[str]
+    commands: list[str]
     new: list[dict[str, Any]]
     fixed: list[dict[str, Any]]
     summary: dict[str, Any]
@@ -3577,7 +3578,9 @@ def diff(
              then to the server's own directory, which is announced on
              stderr. Pass it to name the workspace on purpose.
     Returns:
-        Counts, then each new and fixed error as {at, message}
+        Each run's status, the counts, then each new and fixed error as
+        {at, message}. An error instead when a run did not end cleanly and
+        its errors cannot be counted.
     """
     from blq.services.query import diff_item
 
@@ -4538,14 +4541,20 @@ def analyze_regression(good_run: int | None = None, bad_run: int | None = None) 
             good_run = bad_run - 1 if bad_run > 1 else 1
 
     # Get diff
+    from blq.services.query import diff_item
+
     diff_result = _diff_impl(good_run, bad_run, root=None)
+    if "error" in diff_result:
+        return f"Cannot compare run {good_run} with run {bad_run}: {diff_result['error']}"
     summary = diff_result.get("summary", {})
 
     # Build new errors list
     new_error_lines = []
     for err in diff_result.get("new", []):
-        loc = f"{err.get('ref_file', '?')}:{err.get('ref_line', '?')}"
-        new_error_lines.append(f"- **ref: {err['ref']}** `{loc}`\n  {err.get('message', '')}")
+        item = diff_item(err)
+        new_error_lines.append(
+            f"- **ref: {err['ref']}** `{item.get('at', '?')}`\n  {item.get('message', '')}"
+        )
     new_errors = "\n".join(new_error_lines) if new_error_lines else "None"
 
     return f"""You are analyzing why a build started failing.

@@ -947,7 +947,13 @@ def cmd_diff(args: argparse.Namespace) -> None:
     if args.run2 is None:  # say which runs were picked
         print("compared {} -> {}".format(*result["runs"]), file=sys.stderr)
     summary = result["summary"]
-    print(" ".join(f"{key}={summary[key]}" for key in ("fixed", "new", "unchanged")))
+    head = [" ".join(f"{key}={summary[key]}" for key in ("fixed", "new", "unchanged"))]
+    serials = [ref.split(":")[-1] for ref in result["runs"]]
+    head.append(f"run {serials[0]} {summary['run1']}, run {serials[1]} {summary['run2']}")
+    if "commands" in result:
+        first, second = (" ".join(c.split()) for c in result["commands"])
+        head.append(f"different commands: `{first}` -> `{second}`")
+    print("; ".join(head))
     for key in ("new", "fixed"):
         for event in result[key]:
             print(f"{key.upper()} {': '.join(diff_item(event).values())}")

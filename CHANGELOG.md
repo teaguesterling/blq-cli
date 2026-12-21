@@ -12,6 +12,13 @@
 - The run numbers are optional and accept refs such as `test:2`. An unknown run
   or a failed query is an error, not zeros.
 - New CLI verb: `blq diff [A] [B]`.
+- Each result carries the status and exit code of both runs.
+- A run that is not finished, was stopped, or failed with no parsed errors gives
+  an error, not "all fixed".
+- The default baseline is the previous run of the same command. Another command
+  is never used in its place.
+- When only some of several equal errors changed, one item gives the count and
+  no line.
 
 ## v2.0.2
 

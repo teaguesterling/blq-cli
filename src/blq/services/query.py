@@ -327,7 +327,7 @@ def query_events(
 
 
 class DiffRunError(ValueError):
-    """A run given to `diff` does not exist, or has nothing to compare with."""
+    """`diff` cannot give a true answer for the runs it was given."""
 
 
 def _run_ref(run: dict[str, Any]) -> str:
@@ -336,7 +336,7 @@ def _run_ref(run: dict[str, Any]) -> str:
 
 def _runs(storage: BlqStorage, clause: str, params: list[Any]) -> list[dict[str, Any]]:
     result = storage.connection.execute(
-        f"SELECT run_id, tag, source_name, command FROM blq_load_runs() {clause}", params
+        f"SELECT run_id, tag, command, exit_code, started_at FROM blq_load_runs() {clause}", params
     )
     columns = [d[0] for d in result.description]
     return [dict(zip(columns, row)) for row in result.fetchall()]
@@ -350,14 +350,47 @@ def _bad_run(storage: BlqStorage, problem: str) -> DiffRunError:
     return DiffRunError(f"{problem}; valid runs ({len(runs)}, latest last): {latest}")
 
 
+def _status(run: dict[str, Any]) -> str:
+    code = run["exit_code"]
+    if code is None:
+        return "no exit code"
+    return f"{'OK' if code == 0 else 'FAIL'} exit={code}"
+
+
+def _short_command(command: str) -> str:
+    """One line, at most 80 characters; both ends tell commands apart."""
+    line = " ".join(command.split())
+    return line if len(line) <= 80 else f"{line[:30]}...{line[-47:]}"
+
+
+def _check_newest_finished(storage: BlqStorage, latest: dict[str, Any]) -> None:
+    """Refuse to skip a newer run of the same command that has no exit code.
+
+    A running or killed command has an attempt and no run.
+    """
+    unfinished = storage.connection.execute(
+        """
+        SELECT 1 FROM blq_load_attempts()
+        WHERE command = ? AND started_at > ?
+          AND attempt_id NOT IN (SELECT invocation_id FROM blq_load_runs())
+        LIMIT 1
+        """,
+        [latest["command"], latest["started_at"]],
+    ).fetchone()
+    if unfinished:
+        raise DiffRunError(
+            f"cannot compare: the newest run of `{_short_command(latest['command'])}` has "
+            "no exit code (still running, or killed); see `blq history`, or name two runs"
+        )
+
+
 def _diff_pair(
     storage: BlqStorage, run1: int | str | None, run2: int | str | None
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Pick (baseline, current). One run alone is the current one.
 
-    A missing baseline is the previous run of the same source. A run of the
-    same command wins, because ad-hoc runs share a source name such as
-    `python3`.
+    A missing baseline is the previous run of the same command. There is no
+    fallback: the errors of another command say nothing about this one.
     """
     from blq.services.refs import resolve_run_ref
 
@@ -378,15 +411,22 @@ def _diff_pair(
         if not latest:
             raise _bad_run(storage, "nothing to compare")
         current = latest[0]
+        _check_newest_finished(storage, current)
 
     previous = _runs(
         storage,
-        "WHERE run_id < ? AND source_name IS NOT DISTINCT FROM ? "
-        "ORDER BY (command = ?) DESC, run_id DESC LIMIT 1",
-        [current["run_id"], current["source_name"], current["command"]],
+        "WHERE run_id < ? AND command = ? ORDER BY run_id DESC LIMIT 1",
+        [current["run_id"], current["command"]],
     )
     if not previous:
-        raise _bad_run(storage, f"no earlier run to compare with {_run_ref(current)}")
+        recent = _runs(storage, "ORDER BY run_id DESC LIMIT 5", [])
+        listed = ", ".join(
+            f"{_run_ref(r)} `{_short_command(r['command'])}`" for r in reversed(recent)
+        )
+        raise DiffRunError(
+            f"no earlier run of `{_short_command(current['command'])}` to compare with "
+            f"{_run_ref(current)}; last runs: {listed}; to compare two, name both"
+        )
     return previous[0], current
 
 
@@ -400,7 +440,10 @@ def diff_item(event: dict[str, Any]) -> dict[str, str]:
     else:
         at = str(ref_file or "")
     lines = (event.get("message") or "").strip().splitlines()
-    item = {"at": at, "message": lines[0][:200] if lines else ""}
+    message = lines[0][:200] if lines else ""
+    if event.get("total"):  # some of several equal errors: which ones is unknown
+        message = f"{event['count']} of {event['total']}: {message}"
+    item = {"at": at, "message": message}
     return {key: value for key, value in item.items() if value}
 
 
@@ -411,8 +454,9 @@ def query_diff(
 
     Errors match on fingerprint, test name and file. The fingerprint alone
     is shared by tests that fail with the same message; the line is left out
-    so that moved code is not a new error. Equal errors are counted, not
-    merged.
+    so that moved code is not a new error. Equal errors are counted. When
+    only some of them changed, nothing says which, so they make one entry
+    with `count`, `total` and no line.
 
     Args:
         storage: BlqStorage instance
@@ -421,12 +465,15 @@ def query_diff(
 
     Returns a dict with:
         runs: [baseline ref, current ref]
-        summary: {run1_errors, run2_errors, fixed, new, unchanged}
+        commands: [baseline, current], only when they differ
+        summary: {run1, run2, run1_errors, run2_errors, fixed, new, unchanged}
+            where run1 and run2 are each run's status and exit code
         fixed: list of event dicts present in run1 but not run2
         new: list of event dicts present in run2 but not run1
 
     Raises:
-        DiffRunError: a run is unknown, or there is no baseline for it.
+        DiffRunError: a run is unknown, has no baseline, or did not end in a
+            way that lets its errors be counted.
     """
     baseline, current = _diff_pair(storage, run1, run2)
 
@@ -450,19 +497,54 @@ def query_diff(
         return by_key
 
     before, after = errors(baseline), errors(current)
-    fixed = [e for key, events in before.items() for e in events[len(after.get(key, [])) :]]
-    new = [e for key, events in after.items() for e in events[len(before.get(key, [])) :]]
+
+    # A run that was stopped, or failed with nothing parsed, has an unknown
+    # set of errors. Counting it as none would report everything as fixed.
+    pair = ((baseline, before), (current, after))
+    for (run, found), (other, _) in zip(pair, reversed(pair)):
+        code = run["exit_code"]
+        if code is None or code < 0 or (code != 0 and not found):
+            why = "has no parsed errors" if not found else "was stopped before it ended"
+            raise DiffRunError(
+                f"cannot compare: run {run['run_id']} {_status(run)} {why} "
+                f"(other: run {other['run_id']} {_status(other)}); "
+                f"see why with `blq output {_run_ref(run)}`"
+            )
+
+    def changed(these: dict, those: dict) -> tuple[list[dict[str, Any]], int]:
+        entries: list[dict[str, Any]] = []
+        total_changed = 0
+        for key, events in these.items():
+            kept = len(those.get(key, []))
+            count = len(events) - kept
+            if count <= 0:
+                continue
+            total_changed += count
+            if kept:
+                entry = {**events[0], "ref_line": None, "count": count, "total": len(events)}
+                entries.append(entry)
+            else:
+                entries.extend(events)
+        return entries, total_changed
+
+    fixed, fixed_count = changed(before, after)
+    new, new_count = changed(after, before)
     run1_errors = sum(map(len, before.values()))
 
-    return {
+    result = {
         "runs": [_run_ref(baseline), _run_ref(current)],
         "summary": {
+            "run1": _status(baseline),
+            "run2": _status(current),
             "run1_errors": run1_errors,
             "run2_errors": sum(map(len, after.values())),
-            "fixed": len(fixed),
-            "new": len(new),
-            "unchanged": run1_errors - len(fixed),
+            "fixed": fixed_count,
+            "new": new_count,
+            "unchanged": run1_errors - fixed_count,
         },
         "fixed": fixed,
         "new": new,
     }
+    if baseline["command"] != current["command"]:
+        result["commands"] = [baseline["command"], current["command"]]
+    return result
