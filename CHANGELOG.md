@@ -2,13 +2,36 @@
 
 ## Unreleased
 
+### Changed — no init step
+
+- CLI `blq exec` and `blq run -R`, and MCP `exec` and `register_command`, make
+  a private `.bird/` when there is none: at the git toplevel in a repo, in the
+  start folder outside git. In a repo, `.git/info/exclude` also lists it.
+  `mcp.auto_init = false` still applies to MCP.
+- No private workspace is made in the home folder, in `/`, in a bare repo or
+  `.git` folder, in a folder that directly holds git repos, or in a folder that
+  is not writable. Each is refused in one line. `blq init` still works where you
+  run it.
+- A private workspace is marked by a `.bird/.gitignore` that holds only `*`. One
+  that sits above a repo's top level is not used from inside that repo. A
+  workspace from `blq init` is used as before.
+- `blq run` of a name that is not registered, `blq run --dry-run` and MCP `run`
+  create nothing.
+- A read before the first run (`status`, `commands`, `errors`, `warnings`,
+  `events`, `history`, `output`, `query`, `info`, `last`, `event`, `context`,
+  `inspect`, `report`, `sql`, and MCP `diff`) returns an empty result and
+  `no runs yet; run `blq exec <command>``. It creates nothing. `ci check` and
+  MCP `ci_check` give the same line as an error, so that no data is not a pass.
+- A refused MCP call (disabled tool, bad `cwd=`) logs one line, not a traceback.
+- The MCP instructions no longer say to start with `status()` or `commands()`.
+
 ### Fixed
 
 - MCP `query` has a time limit (`mcp.query_timeout`, 30 s, 0 for none) and a
   memory limit (`mcp.query_memory_limit`, 1GB). At either limit, and for a
   result over 1,000,000 bytes, the call returns a one-line error, and the server
-  stays up. A limit value that is not accepted gives the default and a warning. DuckDB does not spill to disk. On
-  Linux the query process may also grow by at most twice the memory limit,
+  stays up. A limit value that is not accepted gives the default and a warning.
+  DuckDB does not spill to disk. On Linux the query process may also grow by at most twice the memory limit,
   which covers large values and large results. The CLI `sql`, `query` and
   `filter` commands have no limit.
 

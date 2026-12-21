@@ -13,6 +13,7 @@ from blq.commands.core import (
     BlqConfig,
     RegisteredCommand,
     detect_format_from_command,
+    exit_if_no_workspace,
 )
 from blq.output import (
     format_commands,
@@ -24,6 +25,7 @@ def cmd_commands(args: argparse.Namespace) -> None:
     """List registered commands."""
     import json
 
+    exit_if_no_workspace(args, empty_json="{}")
     config = BlqConfig.ensure()
     commands = config.commands
 
