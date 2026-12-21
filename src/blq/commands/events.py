@@ -15,6 +15,7 @@ import duckdb
 from blq.commands.core import (
     BlqConfig,
     EventRef,
+    exit_if_no_workspace,
 )
 from blq.git import get_file_context
 from blq.output import format_context, format_errors, get_output_format, read_source_context
@@ -81,6 +82,7 @@ def cmd_event(args: argparse.Namespace) -> None:
     If ref is a run reference (e.g., test:24), shows all events from that run.
     If ref is an event reference (e.g., test:24:1), shows that specific event.
     """
+    exit_if_no_workspace(args)
     config = BlqConfig.ensure()
 
     try:
@@ -159,6 +161,7 @@ def cmd_event(args: argparse.Namespace) -> None:
 
 def cmd_context(args: argparse.Namespace) -> None:
     """Show context lines around an event."""
+    exit_if_no_workspace(args)
     config = BlqConfig.ensure()
 
     try:
@@ -232,6 +235,7 @@ def cmd_inspect(args: argparse.Namespace) -> None:
 
     Use -F/--field to output only specific fields.
     """
+    exit_if_no_workspace(args, empty_json="{}")
     config = BlqConfig.ensure()
 
     try:

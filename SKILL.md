@@ -22,13 +22,10 @@ This means:
 
 ## Getting Started
 
-### Check if blq is initialized
+### No setup
 
-```python
-blq.commands()
-```
-
-If this returns commands, you're ready. If it returns an empty list or error, the project may need initialization (user should run `blq init`).
+`exec(command)` runs any command with no setup and returns its errors.
+`events(severity="error")`, `diff` and `output` answer later questions.
 
 ### Discover available commands
 
