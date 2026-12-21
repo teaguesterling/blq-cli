@@ -324,9 +324,9 @@ query_events(
 ```
 
 ```python
-query_diff(storage: BlqStorage, run1: int, run2: int) -> dict[str, Any]
+query_diff(storage: BlqStorage, run1: int | str | None = None, run2: int | str | None = None) -> dict[str, Any]
 ```
-Returns: `summary` (`run1_errors`, `run2_errors`, `fixed`, `new`, `unchanged`), `fixed` (list), `new` (list).
+Returns: `runs`, `summary` (`run1`, `run2`, `run1_errors`, `run2_errors`, `fixed`, `new`, `unchanged`), `fixed` (event rows), `new` (event rows), and `commands` when the two differ. Raises `DiffRunError` when it cannot give a true answer.
 
 ### Inspect
 
@@ -493,10 +493,12 @@ Filter syntax: `key=value` (exact), `key=v1,v2` (IN), `key~pattern` (ILIKE), `ke
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `run1` | `int` | required | Baseline run serial |
-| `run2` | `int` | required | Comparison run serial |
+| `run1` | `int \| str \| None` | `None` | Baseline run serial or ref. Alone, it is the current run |
+| `run2` | `int \| str \| None` | `None` | Current run serial or ref |
 
-**Returns:** `{summary: {run1_errors, run2_errors, fixed, new, unchanged}, fixed: [...], new: [...]}`
+A missing baseline is the previous run of the same command and source name.
+
+**Returns:** `{runs, summary: {run1, run2, run1_errors, run2_errors, fixed, new, unchanged}, fixed: [{at, message}], new: [{at, message}]}`, plus `commands` when the two differ. `{error}` when a run is unknown, has no baseline, is not finished, or did not end cleanly and its errors cannot be counted.
 
 ### commands
 

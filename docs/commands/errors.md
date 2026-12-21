@@ -138,6 +138,20 @@ $ blq context 1:3 -n 2
 
 The `>` marker indicates the line containing the event.
 
+## diff - Compare Two Runs
+
+```bash
+blq diff              # latest run against the previous run of the same command and name
+blq diff 5            # run 5 against the run before it
+blq diff test:4 test:5
+```
+
+```
+fixed=1 new=1 unchanged=0
+NEW tests/test_auth.py::test_login: AssertionError...
+FIXED src/old.c:12: unused variable
+```
+
 ## Workflow Example
 
 A typical debugging workflow:
