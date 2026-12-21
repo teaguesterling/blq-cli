@@ -11,7 +11,7 @@ import sys
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from blq.commands.core import get_store_for_args
+from blq.commands.core import exit_if_no_workspace, get_store_for_args
 
 
 @dataclass
@@ -363,6 +363,7 @@ def cmd_report(args: argparse.Namespace) -> None:
 
     Outputs to stdout by default, or to a file with --output.
     """
+    exit_if_no_workspace(args)
     store = get_store_for_args(args)
 
     # Determine run ID

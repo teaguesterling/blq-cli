@@ -129,6 +129,7 @@ def cmd_info(args: argparse.Namespace) -> None:
     When given a source name, shows the most recent run for that source.
     Supports --tail, --head for output viewing and --follow for live streaming.
     """
+    exit_if_no_workspace(args, empty_json="{}")
     ref_arg = args.ref
     tail_lines = getattr(args, "tail", None)
     head_lines = getattr(args, "head", None)
@@ -701,6 +702,7 @@ def cmd_last(args: argparse.Namespace) -> None:
     Provides a quick way to see what happened in the last command execution,
     with options to show output and/or events.
     """
+    exit_if_no_workspace(args, empty_json="{}")
     import json as json_module
 
     try:

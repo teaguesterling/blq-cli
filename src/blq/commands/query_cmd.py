@@ -298,6 +298,7 @@ def cmd_filter(args: argparse.Namespace) -> None:
 
 def cmd_sql(args: argparse.Namespace) -> None:
     """Run arbitrary SQL."""
+    exit_if_no_workspace(args)
     sql = " ".join(args.query)
     try:
         store = get_store_for_args(args)

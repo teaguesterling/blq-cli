@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -23,6 +24,7 @@ from blq.commands.core import (
     LOGS_DIR,
     LQ_DIR,
     PARQUET_SCHEMA,
+    PRIVATE_GITIGNORE,
     RAW_DIR,
     SCHEMA_FILE,
     BlqConfig,
@@ -41,7 +43,6 @@ MCP_CONFIG_FILE = ".mcp.json"
 GITIGNORE_FILE = ".gitignore"
 GITIGNORE_ENTRY = ".bird/"  # Single-line entry
 LEGACY_GITIGNORE_ENTRY = ".lq/"  # Legacy single-line entry
-PRIVATE_GITIGNORE = "*\n"  # .bird/.gitignore of an auto-created workspace
 
 # New multi-line gitignore pattern that tracks hooks and config
 GITIGNORE_PATTERN = """# blq
@@ -748,21 +749,44 @@ def ensure_workspace(start: Path) -> tuple[bool, str | None]:
 
     Returns (created, refusal line). A new workspace is private: at the git
     toplevel in a repo, so that one repo does not collect several, and in
-    `start` outside git.
+    `start` outside git. None is made in the home folder, `/`, a git folder, or
+    a folder that holds git repos.
     """
     if BlqConfig.find(start_dir=start) is not None:
         return False, None
     toplevel = _git_toplevel(start)
     target = (toplevel or start).resolve()
+    refused = "no .bird workspace, and blq will not make one"
     if target in (Path.home().resolve(), Path("/")):
         return False, (
-            f"no .bird workspace, and blq will not make one in {target}: "
-            "cd to a project folder, or pass cwd="
+            f"{refused} in {target}: cd to a project folder, pass cwd=, "
+            "or run `blq init` in the folder you mean"
         )
-    create_private_workspace(target)
+    if toplevel is None and _git_output(start, "rev-parse", "--is-inside-git-dir") == "true":
+        return False, f"{refused} inside a git folder ({target}): cd to a work tree, or pass cwd="
+    if toplevel is None and _holds_repos(target):
+        return False, (
+            f"{refused} in {target}, which holds projects: "
+            "cd into one, pass cwd=, or run `blq init` here to mean it"
+        )
+    try:
+        create_private_workspace(target)
+    except OSError as e:
+        return False, (
+            f"cannot make a .bird workspace in {target} ({e.strerror or e}): "
+            "run in a writable folder, or pass -C (CLI) or cwd= (MCP)"
+        )
     if toplevel is not None:
         _exclude_from_git(target)
     return True, None
+
+
+def _holds_repos(folder: Path) -> bool:
+    """True if a direct child of `folder` is a git repo."""
+    try:
+        return any(os.path.exists(child / ".git") for child in folder.iterdir())
+    except OSError:
+        return False
 
 
 def _git_output(cwd: Path, *args: str) -> str | None:
@@ -1032,11 +1056,15 @@ def cmd_init(args: argparse.Namespace) -> None:
         _ensure_commands_file(lq_dir)
 
         # An auto-created workspace ignores itself. An explicit init replaces
-        # that with the tracked pattern, unless gitignore edits are turned off.
+        # that with the tracked pattern. With gitignore edits turned off it
+        # still ignores itself, but no longer reads as automatic.
         private = lq_dir / GITIGNORE_FILE
-        if add_gitignore and private.is_file() and private.read_text() == PRIVATE_GITIGNORE:
-            _add_to_gitignore(cwd)
-            private.unlink()
+        if private.is_file() and private.read_text() == PRIVATE_GITIGNORE:
+            if add_gitignore:
+                _add_to_gitignore(cwd)
+                private.unlink()
+            else:
+                private.write_text(f"# kept by blq init\n{PRIVATE_GITIGNORE}")
 
         # Still try to install extensions if they're missing
         _install_extensions()

@@ -101,11 +101,10 @@ def test_cli_exec_in_subfolder_puts_the_workspace_at_the_git_toplevel(repo):
     assert not (sub / ".bird").exists()
 
 
-def test_cli_run_needs_no_init(plain):
-    done = _blq(plain, "run", "nope")
+def test_cli_run_with_register_needs_no_init(plain):
+    done = _blq(plain, "run", "-R", "true")
 
-    assert "not initialized" not in done.stderr
-    assert "not a registered command" in done.stderr
+    assert done.returncode == 0, done.stderr
     assert (plain / ".bird").is_dir()
 
 
@@ -121,14 +120,6 @@ def test_mcp_write_calls_need_no_init_outside_git(plain, tool, args):
 
     assert not result.get("error"), result
     assert result["workspace_created"] is True
-    assert (plain / ".bird").is_dir()
-
-
-def test_mcp_run_needs_no_init_outside_git(plain):
-    result = _mcp("run", command="nope", cwd=str(plain))
-
-    assert "exec" in result["error"], result
-    assert "workspace" not in result["error"]
     assert (plain / ".bird").is_dir()
 
 
@@ -302,3 +293,249 @@ def test_instructions_do_not_ask_for_a_look_around_first():
     assert "Start with" not in text
     assert "status()" not in text and "commands()" not in text
     assert "exec(command)" in text and "no setup" in text
+
+
+# ── A folder that blq cannot write ───────────────────────────────────
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
+@pytest.mark.parametrize("args", [["exec", "true"], ["run", "-R", "true"]], ids=" ".join)
+def test_cli_folder_that_is_not_writable_is_one_line(plain, args):
+    plain.chmod(0o555)
+    try:
+        done = _blq(plain, *args)
+    finally:
+        plain.chmod(0o755)
+
+    assert done.returncode != 0
+    assert len(done.stderr.strip().splitlines()) == 1, done.stderr
+    assert "writable" in done.stderr and "-C" in done.stderr, done.stderr
+
+
+# ── One project does not collect another ─────────────────────────────
+
+
+def _runs(cwd):
+    done = _blq(cwd, "history", "--json")
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+def _parent_then_repo(tmp_path):
+    """An exec in a folder, and then a git repo appears under it."""
+    parent = tmp_path / "w"
+    parent.mkdir()
+    assert _blq(parent, "exec", "echo", "from-parent").returncode == 0
+    app = parent / "app"
+    app.mkdir()
+    _git(app, "init", "-q")
+    return parent, app
+
+
+def test_automatic_workspace_above_a_repo_is_not_used(tmp_path, env):
+    parent, app = _parent_then_repo(tmp_path)
+
+    assert NOTE in _blq(app, "history").stdout
+    assert _blq(app, "exec", "echo", "from-app").returncode == 0
+
+    assert (app / ".bird").is_dir()
+    assert "from-app" in _runs(app)
+    assert "from-app" not in _runs(parent)
+
+
+@pytest.mark.parametrize("extra", [[], ["--no-gitignore"]], ids=["plain-init", "no-gitignore"])
+@pytest.mark.parametrize("first", ["init", "exec-then-init"])
+def test_init_workspace_above_a_repo_is_used(tmp_path, env, first, extra):
+    parent = tmp_path / "w"
+    parent.mkdir()
+    if first == "exec-then-init":
+        assert _blq(parent, "exec", "true").returncode == 0
+    assert _blq(parent, "init", "--no-mcp", *extra).returncode == 0
+    app = parent / "app"
+    app.mkdir()
+    _git(app, "init", "-q")
+
+    assert _blq(app, "exec", "echo", "from-app").returncode == 0
+
+    assert not (app / ".bird").exists()
+    assert "from-app" in _runs(parent)
+
+
+def test_no_automatic_workspace_in_a_folder_of_projects(tmp_path, env):
+    parent = tmp_path / "projects"
+    (parent / "app").mkdir(parents=True)
+    _git(parent / "app", "init", "-q")
+
+    done = _blq(parent, "exec", "true")
+
+    assert done.returncode != 0
+    assert len(done.stderr.strip().splitlines()) == 1, done.stderr
+    for text in ("holds projects", "cd ", "cwd=", "blq init"):
+        assert text in done.stderr, done.stderr
+    assert not (parent / ".bird").exists()
+
+    result = serve._exec_impl("echo hello", root=str(parent))
+    assert result["error"] == "no_workspace" and "holds projects" in result["hint"], result
+    assert not (parent / ".bird").exists()
+
+
+def test_init_allows_a_folder_of_projects(tmp_path, env):
+    parent = tmp_path / "projects"
+    (parent / "app").mkdir(parents=True)
+    _git(parent / "app", "init", "-q")
+    assert _blq(parent, "init", "--no-mcp").returncode == 0
+
+    assert _blq(parent, "exec", "true").returncode == 0
+
+
+@pytest.mark.parametrize("sub", [".", "sub"])
+def test_home_that_is_a_git_repo_names_blq_init(env, sub):
+    _git(env, "init", "-q")
+    (env / "sub").mkdir()
+
+    done = _blq(env / sub, "exec", "true")
+
+    assert done.returncode != 0
+    assert len(done.stderr.strip().splitlines()) == 1, done.stderr
+    assert "blq init" in done.stderr, done.stderr
+    assert not (env / ".bird").exists()
+
+
+@pytest.mark.parametrize("where", ["bare", "dot-git"])
+def test_no_workspace_inside_a_git_folder(tmp_path, env, repo, where):
+    if where == "bare":
+        folder = tmp_path / "bare.git"
+        _git(tmp_path, "init", "-q", "--bare", str(folder))
+    else:
+        folder = repo / ".git"
+
+    done = _blq(folder, "exec", "true")
+
+    assert done.returncode != 0
+    assert len(done.stderr.strip().splitlines()) == 1, done.stderr
+    assert "git folder" in done.stderr, done.stderr
+    assert not (folder / ".bird").exists()
+
+
+# ── A run that runs nothing creates nothing ──────────────────────────
+
+
+@pytest.mark.parametrize(
+    "args",
+    [["run", "nope"], ["run", "--dry-run", "nope"], ["run", "--dry-run", "-R", "true"]],
+    ids=" ".join,
+)
+@pytest.mark.parametrize("where", ["plain", "repo"])
+def test_cli_run_of_nothing_creates_nothing(request, where, args):
+    root = request.getfixturevalue(where)
+
+    done = _blq(root, *args)
+
+    assert "not initialized" not in done.stderr
+    assert "Traceback" not in done.stderr
+    assert not (root / ".bird").exists()
+
+
+@pytest.mark.parametrize("where", ["plain", "repo"])
+def test_mcp_run_of_an_unknown_name_creates_nothing(request, where):
+    root = request.getfixturevalue(where)
+
+    result = _mcp("run", command="nope", cwd=str(root))
+
+    assert "is not registered" in result["error"], result
+    assert "exec" in result["error"]
+    assert not (root / ".bird").exists()
+
+
+# ── The other reads ──────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["info", "1"],
+        ["last"],
+        ["event", "1:1"],
+        ["context", "1:1"],
+        ["inspect", "1:1"],
+        ["report"],
+        ["sql", "SELECT 1"],
+    ],
+    ids=" ".join,
+)
+def test_cli_other_read_without_workspace(plain, args):
+    done = _blq(plain, *args)
+
+    assert (done.returncode, done.stderr) == (0, ""), done
+    assert NOTE in done.stdout
+    assert not (plain / ".bird").exists()
+
+
+def test_cli_ci_check_without_workspace_does_not_pass(plain):
+    done = _blq(plain, "ci", "check")
+
+    assert done.returncode == 1
+    assert done.stderr.strip() == f"Error: {NOTE}"
+    assert not (plain / ".bird").exists()
+
+
+@pytest.mark.parametrize(
+    "tool,args",
+    [
+        ("inspect", {"ref": "1:1"}),
+        ("inspect", {"ref": "1:1", "refs": ["1:1"]}),
+        ("info", {}),
+        ("info", {"ref": "1"}),
+        ("report", {}),
+    ],
+)
+def test_mcp_other_read_without_workspace(plain, tool, args):
+    result = _mcp(tool, cwd=str(plain), **args)
+
+    assert result["note"] == NOTE, result
+    assert "error" not in result
+    assert not (plain / ".bird").exists()
+
+
+def test_mcp_ci_check_without_workspace_does_not_pass(plain):
+    result = _mcp("ci_check", cwd=str(plain))
+
+    assert result["error"] == NOTE, result
+    assert "status" not in result
+
+
+def test_mcp_inspect_without_workspace_writes_no_traceback(plain, tmp_path):
+    script = tmp_path / "call_inspect.py"
+    script.write_text(
+        "import asyncio\n"
+        "from fastmcp import Client\n"
+        "from blq import serve\n"
+        "async def main():\n"
+        "    async with Client(serve.mcp) as client:\n"
+        "        try:\n"
+        "            await client.call_tool('inspect', {'ref': '1:1', 'cwd': '.'})\n"
+        "        except Exception as e:\n"
+        "            print(e)\n"
+        "asyncio.run(main())\n"
+    )
+
+    done = subprocess.run(
+        [sys.executable, str(script)],
+        cwd=plain,
+        capture_output=True,
+        text=True,
+        env=os.environ.copy(),
+    )
+
+    assert done.returncode == 0 and "Traceback" not in done.stderr, done.stderr
+
+
+# ── What the skill file tells an agent ───────────────────────────────
+
+
+def test_skill_does_not_send_an_agent_to_init():
+    text = (Path(__file__).parent.parent / "SKILL.md").read_text()
+
+    assert "Check if blq is initialized" not in text
+    assert "user should run `blq init`" not in text
+    assert "`exec(command)` runs any command with no setup" in text

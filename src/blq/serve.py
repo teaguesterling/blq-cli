@@ -479,6 +479,7 @@ class InspectResult(TypedDict, total=False):
     events: list[dict[str, Any]]
     found: int
     total: int
+    note: str  # no workspace yet
     error: str
     ref: str | None
     run_ref: str | None
@@ -824,14 +825,11 @@ def _run_impl(
     *,
     root: str | None,
 ) -> dict[str, Any]:
-    """Implementation of run command (for registered commands)."""
-    created, refusal = _ensure_workspace(root)
-    if refusal is not None:
-        return _refused_run(refusal)
-    result = _run_child(command, args, extra, timeout, lines, root=root)
-    if created:
-        result["workspace_created"] = True
-    return result
+    """Implementation of run command (for registered commands).
+
+    Makes no workspace: without one no name is registered.
+    """
+    return _run_child(command, args, extra, timeout, lines, root=root)
 
 
 def _run_child(
@@ -2100,6 +2098,8 @@ def _info_impl(ref: str, *, root: str | None) -> dict[str, Any]:
     Accepts run ref (e.g., 'test:5'), source name (e.g., 'test'), or invocation_id (UUID).
     When given a source name, returns the most recent run for that source.
     """
+    if empty := _no_runs(root):
+        return empty
     try:
         storage = _get_storage(root=root)
         if not storage.has_data():
@@ -3090,6 +3090,10 @@ def inspect(
     root = _require_root(cwd)
     _check_workspace_policy("inspect", root)
 
+    batch = {"events": [], "found": 0, "total": len(refs)} if refs else {"ref": ref}
+    if empty := _no_runs(root, **batch):
+        return cast("InspectResult", empty)
+
     if refs:
         events_list: list[dict[str, Any]] = []
         found = 0
@@ -3239,6 +3243,8 @@ def info(
     """
     root = _require_root(cwd)
     _check_workspace_policy("info", root)
+    if empty := _no_runs(root):
+        return empty
 
     # If no ref provided, get the most recent run
     if ref is None:
@@ -3997,6 +4003,8 @@ def _report_impl(
         error_limit: Max errors to include
         file_limit: Max files in breakdown
     """
+    if empty := _no_runs(root):
+        return empty
     try:
         storage = _get_storage(root=root)
 
@@ -4068,6 +4076,8 @@ def _ci_check_impl(
         run_id: Specific run to check (None = auto-detect current)
         source: Source name to filter by
     """
+    if _find_config(root=root) is None:
+        return {"error": NO_RUNS_NOTE}  # not a pass
     try:
         storage = _get_storage(root=root)
 

@@ -21,7 +21,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 from types import FrameType
-from typing import Any
+from typing import Any, NoReturn
 
 from blq.bird import (
     AttemptRecord,
@@ -1211,6 +1211,20 @@ def _config_for_run() -> BlqConfig:
     return BlqConfig.ensure()
 
 
+def _exit_not_registered(command: list[str], registered: list[str]) -> NoReturn:
+    """Command not found: error out with suggestions."""
+    similar = _find_similar_commands(command[0], registered)
+    print(f"Error: '{command[0]}' is not a registered command.", file=sys.stderr)
+    if similar:
+        print(f"Did you mean: {', '.join(similar)}?", file=sys.stderr)
+    print("", file=sys.stderr)
+    print("Options:", file=sys.stderr)
+    print(f"  blq run -R {' '.join(command)}  # Register and run", file=sys.stderr)
+    print(f"  blq exec {' '.join(command)}    # Run without registering", file=sys.stderr)
+    print("  blq commands                         # List registered commands", file=sys.stderr)
+    sys.exit(1)
+
+
 def cmd_run(args: argparse.Namespace) -> None:
     """Run a registered command and capture its output.
 
@@ -1229,8 +1243,14 @@ def cmd_run(args: argparse.Namespace) -> None:
     # Load user config for defaults
     user_config = UserConfig.load()
 
-    # Get unified config (finds .lq, loads settings and commands)
-    config = _config_for_run()
+    # Get unified config (finds .lq, loads settings and commands). Only a call
+    # that registers and runs a command may make the workspace: without one no
+    # name is registered, so every other call runs nothing.
+    config = BlqConfig.find()
+    if config is None:
+        if not getattr(args, "register", False) or getattr(args, "dry_run", False):
+            _exit_not_registered(args.command, [])
+        config = _config_for_run()
 
     # Check if first argument is a registered command name
     registered_commands = config.commands
@@ -1289,17 +1309,7 @@ def cmd_run(args: argparse.Namespace) -> None:
         source_name = cmd_name
         format_hint = args.format
     else:
-        # Command not found - error out with suggestions
-        similar = _find_similar_commands(cmd_name, list(registered_commands.keys()))
-        print(f"Error: '{cmd_name}' is not a registered command.", file=sys.stderr)
-        if similar:
-            print(f"Did you mean: {', '.join(similar)}?", file=sys.stderr)
-        print("", file=sys.stderr)
-        print("Options:", file=sys.stderr)
-        print(f"  blq run -R {' '.join(args.command)}  # Register and run", file=sys.stderr)
-        print(f"  blq exec {' '.join(args.command)}    # Run without registering", file=sys.stderr)
-        print("  blq commands                         # List registered commands", file=sys.stderr)
-        sys.exit(1)
+        _exit_not_registered(args.command, list(registered_commands.keys()))
 
     # Runtime flag overrides command config
     if args.capture is not None:

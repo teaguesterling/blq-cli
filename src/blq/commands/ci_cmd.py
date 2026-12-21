@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from blq.commands.core import BlqConfig, RegisteredCommand, get_store_for_args
+from blq.commands.core import BlqConfig, RegisteredCommand, exit_if_no_workspace, get_store_for_args
 
 
 @dataclass
@@ -299,6 +299,7 @@ def cmd_ci_check(args: argparse.Namespace) -> None:
         0: No new errors (check passed)
         1: New errors introduced
     """
+    exit_if_no_workspace(args, gate=True)
     store = get_store_for_args(args)
 
     # Find current run

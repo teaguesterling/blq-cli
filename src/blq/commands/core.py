@@ -572,6 +572,18 @@ class WatchConfig:
 # ============================================================================
 
 
+# .bird/.gitignore of a workspace that blq made by itself. `blq init` removes or
+# rewrites it, so it also marks which workspaces the user never asked for.
+PRIVATE_GITIGNORE = "*\n"
+
+
+def _is_automatic(bird_path: Path) -> bool:
+    try:
+        return (bird_path / ".gitignore").read_text() == PRIVATE_GITIGNORE
+    except OSError:
+        return False
+
+
 @dataclass
 class BlqConfig:
     """Unified configuration for blq.
@@ -827,10 +839,14 @@ class BlqConfig:
             start_dir = Path.cwd()
 
         # Search current directory and parents
+        below_repo = False  # passed the top level of a git repo
         for p in [start_dir, *list(start_dir.parents)]:
             bird_path = p / BIRD_DIR
             if bird_path.exists() and bird_path.is_dir():
-                return cls.load(bird_path)
+                # A workspace that blq made by itself above a repo must not
+                # collect that repo's runs. One from `blq init` is meant.
+                if not (below_repo and _is_automatic(bird_path)):
+                    return cls.load(bird_path)
 
             # Auto-migrate from legacy .lq/ to .bird/
             legacy_path = p / LEGACY_DIR
@@ -849,6 +865,8 @@ class BlqConfig:
                     logger.warning(f"Failed to migrate {legacy_path}: {e}")
                     # Fall back to loading from legacy path
                     return cls.load(legacy_path)
+
+            below_repo = below_repo or os.path.exists(p / ".git")
 
         return None
 
@@ -1830,14 +1848,18 @@ def get_data_root(args) -> tuple[Path | None, bool]:
 NO_RUNS_NOTE = "no runs yet; run `blq exec <command>`"
 
 
-def exit_if_no_workspace(args, empty_json: str = "[]") -> None:
+def exit_if_no_workspace(args, empty_json: str = "[]", gate: bool = False) -> None:
     """Answer a read before the first run: an empty result, not an error.
 
     Creates nothing. A read that names its own data source is left alone.
+    A `gate` must not pass on no data, so it says the same and exits 1.
     """
     if any(getattr(args, name, None) for name in ("lq_dir", "database", "global_")):
         return
     if BlqConfig.find(migrate=False) is None:
+        if gate:
+            print(f"Error: {NO_RUNS_NOTE}", file=sys.stderr)
+            sys.exit(1)
         print(empty_json if getattr(args, "json", False) else NO_RUNS_NOTE)
         sys.exit(0)
 
