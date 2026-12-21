@@ -18,6 +18,7 @@ from blq.bird import BirdStore
 from blq.commands.core import (
     BlqConfig,
     EventRef,
+    exit_if_no_workspace,
     get_all_suppressed_fingerprints,
     get_store_for_args,
 )
@@ -99,6 +100,7 @@ def resolve_ref(ref: EventRef, store: BlqStorage | BirdStore) -> EventRef:
 
 def cmd_status(args: argparse.Namespace) -> None:
     """Show status of all sources."""
+    exit_if_no_workspace(args)
     try:
         store = get_store_for_args(args)
         conn = store.connection
@@ -572,6 +574,7 @@ def cmd_output(args: argparse.Namespace) -> None:
         blq o -t 20 +1                 # Last 20 lines of most recent run
         blq o --debug-formats build:5  # Show format detection diagnosis
     """
+    exit_if_no_workspace(args)
     ref_arg = getattr(args, "ref", None)
     tail_lines = getattr(args, "tail", None)
     head_lines = getattr(args, "head", None)
@@ -848,6 +851,7 @@ def cmd_events(args: argparse.Namespace) -> None:
 
     Supports positional source argument: `blq errors build` or `blq events test:+1`
     """
+    exit_if_no_workspace(args)
     try:
         store = get_store_for_args(args)
         config = BlqConfig.find()
@@ -940,6 +944,7 @@ def cmd_history(args: argparse.Namespace) -> None:
     Can filter by tag/ref (e.g., 'blq history test' or 'blq history -t test').
     Can filter by status (e.g., 'blq history --status=running').
     """
+    exit_if_no_workspace(args)
     try:
         store = get_store_for_args(args)
 

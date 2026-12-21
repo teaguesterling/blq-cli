@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import sys
 from importlib import resources
 from pathlib import Path
@@ -740,6 +741,63 @@ def create_private_workspace(repo: Path) -> None:
     info = detect_project_info(repo)
     BlqConfig(lq_dir=lq_dir, namespace=info.namespace, project=info.project).save()
     _ensure_commands_file(lq_dir)
+
+
+def ensure_workspace(start: Path) -> tuple[bool, str | None]:
+    """Give a command that records a run a workspace.
+
+    Returns (created, refusal line). A new workspace is private: at the git
+    toplevel in a repo, so that one repo does not collect several, and in
+    `start` outside git.
+    """
+    if BlqConfig.find(start_dir=start) is not None:
+        return False, None
+    toplevel = _git_toplevel(start)
+    target = (toplevel or start).resolve()
+    if target in (Path.home().resolve(), Path("/")):
+        return False, (
+            f"no .bird workspace, and blq will not make one in {target}: "
+            "cd to a project folder, or pass cwd="
+        )
+    create_private_workspace(target)
+    if toplevel is not None:
+        _exclude_from_git(target)
+    return True, None
+
+
+def _git_output(cwd: Path, *args: str) -> str | None:
+    """Return one line of `git` output, or None outside git or without git."""
+    try:
+        done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=10)
+    except OSError:
+        return None
+    return done.stdout.strip() or None if done.returncode == 0 else None
+
+
+def _git_toplevel(start: Path) -> Path | None:
+    toplevel = _git_output(start, "rev-parse", "--show-toplevel")
+    return Path(toplevel) if toplevel else None
+
+
+def _exclude_from_git(repo: Path) -> None:
+    """List the private workspace in .git/info/exclude, which git never commits.
+
+    `.bird/*` and not `.bird/`, so that a later `blq init` can still un-ignore
+    the files it tracks.
+    """
+    name = _git_output(repo, "rev-parse", "--git-path", "info/exclude")
+    if name is None:
+        return
+    path = repo / name
+    line = f"/{LQ_DIR}/*"
+    try:
+        text = path.read_text() if path.exists() else ""
+        if line not in text.splitlines():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            gap = "\n" if text and not text.endswith("\n") else ""
+            path.write_text(f"{text}{gap}{line}\n")
+    except OSError:
+        pass  # .bird/.gitignore hides the workspace on its own
 
 
 def _split_sql_statements(sql: str) -> list[str]:

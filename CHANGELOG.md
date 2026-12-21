@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Changed — no init step
+
+- CLI `blq exec` and `blq run`, and MCP `exec`, `run` and `register_command`,
+  make a private `.bird/` when there is none: at the git toplevel in a repo, in
+  the start folder outside git. The home folder and `/` are refused. In a repo,
+  `.git/info/exclude` also lists it. `mcp.auto_init = false` still applies to MCP.
+- A read before the first run (`status`, `commands`, `errors`, `warnings`,
+  `events`, `history`, `output`, `query`, and MCP `diff`) returns an empty
+  result and `no runs yet; run `blq exec <command>``. It creates nothing.
+- A refused MCP call (disabled tool, bad `cwd=`) logs one line, not a traceback.
+- The MCP instructions no longer say to start with `status()` or `commands()`.
+
 ## v2.0.2
 
 ### Changed — an agent's first MCP call works, reads do not write, nothing hangs

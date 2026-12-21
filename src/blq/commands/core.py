@@ -1827,6 +1827,21 @@ def get_data_root(args) -> tuple[Path | None, bool]:
     return None, False
 
 
+NO_RUNS_NOTE = "no runs yet; run `blq exec <command>`"
+
+
+def exit_if_no_workspace(args, empty_json: str = "[]") -> None:
+    """Answer a read before the first run: an empty result, not an error.
+
+    Creates nothing. A read that names its own data source is left alone.
+    """
+    if any(getattr(args, name, None) for name in ("lq_dir", "database", "global_")):
+        return
+    if BlqConfig.find(migrate=False) is None:
+        print(empty_json if getattr(args, "json", False) else NO_RUNS_NOTE)
+        sys.exit(0)
+
+
 def get_store_for_args(args):
     """Get a BlqStorage appropriate for the given args.
 

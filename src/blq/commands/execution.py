@@ -1200,6 +1200,17 @@ def _run_no_capture(
     return exit_code
 
 
+def _config_for_run() -> BlqConfig:
+    """Find the workspace, or make a private one: a first run needs no init."""
+    from blq.commands.init_cmd import ensure_workspace
+
+    _, refusal = ensure_workspace(Path.cwd())
+    if refusal is not None:
+        print(f"Error: {refusal}", file=sys.stderr)
+        sys.exit(1)
+    return BlqConfig.ensure()
+
+
 def cmd_run(args: argparse.Namespace) -> None:
     """Run a registered command and capture its output.
 
@@ -1219,7 +1230,7 @@ def cmd_run(args: argparse.Namespace) -> None:
     user_config = UserConfig.load()
 
     # Get unified config (finds .lq, loads settings and commands)
-    config = BlqConfig.ensure()
+    config = _config_for_run()
 
     # Check if first argument is a registered command name
     registered_commands = config.commands
@@ -1509,7 +1520,7 @@ def cmd_exec(args: argparse.Namespace) -> None:
     user_config = UserConfig.load()
 
     # Get unified config (finds .lq, loads settings)
-    config = BlqConfig.ensure()
+    config = _config_for_run()
 
     # Handle command args (REMAINDER may include leading '--')
     cmd_args = args.command

@@ -53,6 +53,7 @@ else:
 
 import pandas as pd  # type: ignore[import-untyped]
 from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
 
 from blq.commands.ci_cmd import (
     _compute_diff,
@@ -60,7 +61,7 @@ from blq.commands.ci_cmd import (
     _find_current_run,
     _generate_script,
 )
-from blq.commands.core import EventRef, get_all_suppressed_fingerprints
+from blq.commands.core import NO_RUNS_NOTE, EventRef, get_all_suppressed_fingerprints
 from blq.commands.management import resolve_ref
 from blq.commands.query_cmd import parse_filter_expression
 from blq.commands.report_cmd import _collect_report_data, _generate_markdown_report
@@ -159,7 +160,7 @@ def _check_workspace_policy(tool_name: str, root: str | None) -> None:
         return
     disabled_list = (config.mcp_config or {}).get("disabled_tools", [])
     if isinstance(disabled_list, list) and tool_name in disabled_list:
-        raise PermissionError(
+        raise _DisabledToolError(
             f"Tool '{tool_name}' is disabled by the workspace at {root}. "
             f"Remove it from mcp.disabled_tools in that project's "
             f".bird/config.toml to enable it."
@@ -170,7 +171,7 @@ def _check_tool_enabled(tool_name: str) -> None:
     """Check if a tool is enabled. Raises error if disabled."""
     disabled = _load_disabled_tools()
     if tool_name in disabled:
-        raise PermissionError(
+        raise _DisabledToolError(
             f"Tool '{tool_name}' is disabled. "
             f"Enable it by removing from mcp.disabled_tools in .bird/config.toml "
             f"or BLQ_MCP_DISABLED_TOOLS environment variable."
@@ -219,12 +220,24 @@ mcp = FastMCP(
         "Read blq://guide for detailed usage instructions. "
         "The database is shared with the CLI - users can run 'blq run build' "
         "and you can query the results, or vice versa. "
-        "Start with status() or commands() to see current state. "
+        "exec(command) runs any command with no setup and returns its errors. "
+        "events(severity='error'), diff and output answer later questions. "
         "Use errors(), event(ref), and context(ref) to drill down into issues. "
         "Use output() to search/filter captured logs (not shell pipes). "
         "Docs: https://blq-cli.readthedocs.io/en/latest/"
     ),
 )
+
+
+# An expected refusal is a ToolError, which FastMCP logs as one line. Any other
+# exception gets a full traceback on stderr. The second base keeps the type that
+# callers catch.
+class _DisabledToolError(ToolError, PermissionError):
+    pass
+
+
+class _BadRootError(ToolError, ValueError):
+    pass
 
 
 def _resolve_root(cwd: str | None) -> str | None:
@@ -309,7 +322,7 @@ def _require_root(cwd: str | None) -> str:
         root = _announce_root_fallback(os.getcwd())
     if not os.path.isdir(root):
         source = "the cwd= argument" if cwd else "the session's active_root"
-        raise ValueError(
+        raise _BadRootError(
             f"bad_root: {root!r}, from {source}, is not a directory. An "
             'unexpanded placeholder such as "${CLAUDE_PROJECT_DIR}" in a '
             "BLQ_ACTIVE_ROOT env value arrives here verbatim."
@@ -338,9 +351,7 @@ _workspace_lock = threading.Lock()
 def _ensure_workspace(root: str | None) -> tuple[bool, dict[str, str] | None]:
     """Give a write call a workspace, before any child process starts.
 
-    Returns (created, refusal). A new workspace goes at the git toplevel, never
-    at `root` as given: `root` is often a parent of many repos, and the upward
-    search would then collect all of their runs in one place.
+    Returns (created, refusal). `ensure_workspace` chooses the place.
     """
     start = Path(root or ".").resolve()
     if not start.is_dir():
@@ -356,26 +367,17 @@ def _ensure_workspace(root: str | None) -> tuple[bool, dict[str, str] | None]:
 def _create_workspace_if_missing(start: Path) -> tuple[bool, dict[str, str] | None]:
     """The locked part of _ensure_workspace."""
     from blq.cli import BlqConfig
+    from blq.commands.init_cmd import ensure_workspace
     from blq.user_config import UserConfig
 
     if BlqConfig.find(start_dir=start) is not None:
         return False, None
     if not UserConfig.load().mcp_auto_init:
         return False, {"error": "no_workspace", "hint": f"run `blq init` in {start}"}
-    git = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],
-        cwd=start,
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
-    if git.returncode != 0 or not git.stdout.strip():
-        return False, {"error": "no_workspace", "hint": "pass cwd= a repo path"}
-
-    from blq.commands.init_cmd import create_private_workspace
-
-    create_private_workspace(Path(git.stdout.strip()))
-    return True, None
+    created, refusal = ensure_workspace(start)
+    if refusal is not None:
+        return False, {"error": "no_workspace", "hint": refusal}
+    return created, None
 
 
 def _refused_run(refusal: dict[str, str]) -> dict[str, Any]:
@@ -393,6 +395,13 @@ def _default_timeout() -> int | None:
     from blq.user_config import UserConfig
 
     return UserConfig.load().mcp_timeout or None
+
+
+def _no_runs(root: str | None, **empty: Any) -> dict[str, Any] | None:
+    """The answer to a read before the first run, or None if a workspace exists."""
+    if _find_config(root=root) is not None:
+        return None
+    return {**empty, "note": NO_RUNS_NOTE}
 
 
 def _get_storage(*, root: str | None, read_only: bool = True) -> BlqStorage:
@@ -439,14 +448,17 @@ class EventsResult(TypedDict, total=False):
     runs: list[dict[str, Any]]
     run_count: int
     total_events: int
+    note: str  # no workspace yet
 
 
 class StatusResult(TypedDict, total=False):
     sources: list[dict[str, Any]]
+    note: str  # no workspace yet
 
 
 class HistoryResult(TypedDict, total=False):
     runs: list[dict[str, Any]]
+    note: str  # no workspace yet
 
 
 class QueryResult(TypedDict, total=False):
@@ -455,6 +467,7 @@ class QueryResult(TypedDict, total=False):
     columns: list[str]
     row_count: int
     error: str
+    note: str  # no workspace yet
 
 
 class InspectResult(TypedDict, total=False):
@@ -503,6 +516,7 @@ class OutputResult(TypedDict, total=False):
     match_count: int
     format_diagnosis: list[dict[str, Any]]
     format_diagnosis_error: str
+    note: str  # no workspace yet
 
 
 class DiffResult(TypedDict, total=False):
@@ -510,11 +524,13 @@ class DiffResult(TypedDict, total=False):
     fixed: list[dict[str, Any]]
     summary: dict[str, Any]
     error: str
+    note: str  # no workspace yet
 
 
 class CommandsResult(TypedDict, total=False):
     commands: list[dict[str, Any]]
     error: str
+    note: str  # no workspace yet
 
 
 class RunResult(TypedDict, total=False):
@@ -1209,6 +1225,8 @@ def _query_impl(
         filter: Simple filter expressions (e.g., "severity=error", "ref_file~test")
         limit: Max rows to return
     """
+    if empty := _no_runs(root, columns=[], rows=[], row_count=0):
+        return empty
     try:
         config = _find_config(root=root)
         if config is None and root is not None:
@@ -1267,6 +1285,8 @@ def _errors_impl(
     root: str | None,
 ) -> dict[str, Any]:
     """Implementation of errors command."""
+    if empty := _no_runs(root, errors=[], total_count=0):
+        return empty
     try:
         storage = _get_storage(root=root)
         from blq.services.query import query_events
@@ -1298,6 +1318,8 @@ def _warnings_impl(
     root: str | None,
 ) -> dict[str, Any]:
     """Implementation of warnings command."""
+    if empty := _no_runs(root, warnings=[], total_count=0):
+        return empty
     try:
         storage = _get_storage(root=root)
         from blq.services.query import query_events
@@ -1472,6 +1494,8 @@ def _events_impl(
     root: str | None,
 ) -> dict[str, Any]:
     """Implementation of events command."""
+    if empty := _no_runs(root, events=[], total_count=0):
+        return empty
     try:
         storage = _get_storage(root=root)
         if not storage.has_data():
@@ -1804,6 +1828,8 @@ def _output_impl(
     Returns:
         Output content and metadata
     """
+    if empty := _no_runs(root, run_id=run_id, streams=[]):
+        return empty
     import re
 
     try:
@@ -1953,6 +1979,8 @@ def _check_and_cleanup_orphans(storage: Any, min_age_seconds: float = 30.0) -> l
 
 def _status_impl(*, root: str | None) -> dict[str, Any]:
     """Implementation of status command."""
+    if empty := _no_runs(root, sources=[]):
+        return empty
     import duckdb
 
     try:
@@ -2262,6 +2290,8 @@ def _history_impl(
         source: Filter by source name
         status: Filter by run status ('running', 'completed', 'orphaned')
     """
+    if empty := _no_runs(root, runs=[]):
+        return empty
     try:
         storage = _get_storage(root=root)
 
@@ -2280,6 +2310,13 @@ def _diff_impl(run1: int, run2: int, *, root: str | None) -> dict[str, Any]:
         run1: First run serial number (baseline)
         run2: Second run serial number (comparison)
     """
+    if empty := _no_runs(
+        root,
+        summary={"run1_errors": 0, "run2_errors": 0, "fixed": 0, "new": 0, "unchanged": 0},
+        fixed=[],
+        new=[],
+    ):
+        return empty
     try:
         storage = _get_storage(root=root)
 
@@ -2634,6 +2671,8 @@ def _unregister_command_impl(name: str, *, root: str | None) -> dict[str, Any]:
 
 def _commands_impl(*, root: str | None) -> dict[str, Any]:
     """Implementation of commands listing."""
+    if empty := _no_runs(root, commands=[]):
+        return empty
     try:
         config = _find_config(root=root)
 
@@ -2961,7 +3000,7 @@ def events(
     root = _require_root(cwd)
     _check_workspace_policy("events", root)
 
-    if run_ids:
+    if run_ids and _find_config(root=root) is not None:
         runs = []
         total_events = 0
 
@@ -3137,6 +3176,9 @@ def output(
     # Parse and resolve ref (supports relative refs like +1, test:+1)
     root = _require_root(cwd)
     _check_workspace_policy("output", root)
+
+    if empty := _no_runs(root, ref=ref, streams=[]):
+        return cast("OutputResult", empty)
 
     try:
         _, run_id = _parse_run_ref(ref, root=root)
