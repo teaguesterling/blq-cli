@@ -93,7 +93,7 @@ def short_event(row: dict[str, Any]) -> dict[str, Any]:
             continue
         if key in ("ref_line", "ref_column"):
             value = int(value)
-        short[key] = _clip(value, 500) if key == "message" else value
+        short[key] = _clip(str(value), 500) if key == "message" else value
     return short
 
 
