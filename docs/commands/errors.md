@@ -4,6 +4,10 @@ blq provides several commands for viewing and investigating errors, warnings, an
 
 ## errors - Show Recent Errors
 
+`errors`, `warnings`, `events` and `query` show short columns and stop at 16,000
+bytes, or at `--max-bytes N` (0 for no limit). A line says what was left out.
+`blq event REF` and `blq query -s '*'` give the other fields.
+
 Display recent errors from captured logs.
 
 ```bash

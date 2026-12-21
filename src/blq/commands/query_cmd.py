@@ -10,6 +10,7 @@ import argparse
 import subprocess
 import sys
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 
 import duckdb
@@ -21,6 +22,7 @@ from blq.commands.core import (
     get_store_for_args,
 )
 from blq.query import LogQuery
+from blq.short import EVENT_COLUMNS, LISTING_BYTES, fit_rows
 from blq.storage import BlqStorage
 
 
@@ -209,8 +211,29 @@ def cmd_query(args: argparse.Namespace) -> None:
         else:
             output_format = "table"
 
-        output = format_query_output(df, output_format, args.limit)
-        print(output)
+        if args.limit is not None and args.limit > 0:
+            df = df.head(args.limit)
+
+        if df.empty and output_format == "table":
+            print("no rows matched; widen -f, or list the runs: blq history")
+            return
+
+        if not args.select:  # short columns; -s '*' gives all of them
+            columns = [c for c in EVENT_COLUMNS if c in df.columns]
+            if columns:
+                df = df[columns].replace("", None).dropna(axis=1, how="all")
+
+        def render(rows: Sequence[int]) -> str:
+            return format_query_output(df.head(len(rows)), output_format).rstrip("\n") + "\n"
+
+        max_bytes = getattr(args, "max_bytes", LISTING_BYTES)
+        output, shown = fit_rows(render, range(len(df)), max_bytes)
+        sys.stdout.write(output)
+        if shown < len(df):
+            print(
+                f"{shown} of {len(df)} rows shown: select fewer columns (-s) or add a filter (-f)",
+                file=sys.stdout if output_format == "table" else sys.stderr,
+            )
 
     except duckdb.Error as e:
         print(f"Error: {e}", file=sys.stderr)

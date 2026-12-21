@@ -281,7 +281,7 @@ class TestRouteStaysLocal:
     def test_queue_down_warns_and_runs_locally(self, env, monkeypatch):
         env.write_policy()
         monkeypatch.setenv("FAKE_SCONTROL_DOWN", "1")
-        proc = env.blq("exec", "echo hello-marker")
+        proc = env.blq("exec", "--raw", "echo hello-marker")
         self._assert_local(env, proc)
         assert "[blq] Slurm unavailable, running locally:" in proc.stderr
         assert len(env.calls("scontrol")) == 1

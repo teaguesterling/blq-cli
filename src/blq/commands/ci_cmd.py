@@ -502,9 +502,9 @@ set -euo pipefail
 if command -v blq &> /dev/null && [ -d ".bird" ]; then
     # Use blq to capture and parse output
     if [ $# -gt 0 ]; then
-        blq run {name} -- "$@"
+        blq run --raw {name} -- "$@"
     else
-        blq run {name}
+        blq run --raw {name}
     fi
 else
     # Fallback: run command directly
@@ -661,7 +661,7 @@ if command -v blq &> /dev/null && [ -d ".bird" ]; then
         BLQ_ARGS="$BLQ_ARGS -- $EXTRA_ARGS"
     fi
 
-    blq run $BLQ_ARGS
+    blq run --raw $BLQ_ARGS
 else
     # Fallback: run command directly
 """

@@ -22,6 +22,7 @@ For ad-hoc shell commands, use `blq exec` instead.
 | `--name NAME` | `-n` | Source name (default: command name) |
 | `--format FORMAT` | `-f` | Parse format hint (default: auto) |
 | `--keep-raw` | `-r` | Keep raw output file in `.bird/raw/` |
+| `--raw` | | Print the raw log through a pipe, not the short report |
 | `--json` | `-j` | Output structured JSON result |
 | `--markdown` | `-m` | Output markdown summary |
 | `--quiet` | `-q` | Suppress streaming output |
@@ -128,6 +129,27 @@ blq run --json --include-warnings build
 ```bash
 blq run --json --error-limit 5 build
 ```
+
+## Output Through a Pipe
+
+On a terminal, `blq run` streams the command's output. When stdout is not a
+terminal, it prints a short report when the command ends:
+
+```console
+$ blq run build | cat
+FAIL exit=2 errors=23 warnings=0 ref=build:1
+alpha.c: 9
+beta.c: 8
+gamma.c: 6
+alpha.c:3:5: 'thing' undeclared
+...
++3 more: blq errors build:1 -n 23
+23x 'thing' undeclared
+```
+
+A log that is shorter than its report is printed whole, with the first line of
+the report after it. The exit code is the command's. Use `--raw` for the raw log,
+and `blq output REF` to read the log of a run.
 
 ## Verbosity Control
 

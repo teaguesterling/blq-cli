@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Changed — short results on the command line
+
+- **Behaviour change:** when stdout is not a terminal, `blq exec` and `blq run`
+  print a short report, not the raw log. A log shorter than the report is printed
+  whole. `--raw` gives the log through a pipe, as before. A terminal, `--json`,
+  `--markdown` and `--quiet` are unchanged. Regenerate hook and CI scripts
+  (`blq hooks generate`, `blq ci generate`), so that they pass `--raw`.
+- Every captured run keeps its log for `blq output`, within the retention
+  settings. `--keep-raw` still adds the plain file under `.bird/raw/`.
+- `blq output` shows 50 lines and at most 8,000 bytes unless asked for more.
+  `--head` and `--tail` limit the lines after `--grep`.
+- `blq events`, `errors`, `warnings` and `query` show short columns and stop at
+  16,000 bytes (`--max-bytes`). `blq event REF` and `blq query -s '*'` give the
+  other fields.
+
 ### Changed — no init step
 
 - CLI `blq exec` and `blq run -R`, and MCP `exec` and `register_command`, make

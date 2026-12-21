@@ -97,10 +97,10 @@ done
 {% if template %}
 # Render template with resolved parameters
 STANDALONE_CMD="{{ standalone_cmd_template }}"
-BLQ_CMD="blq run {{ command_name }}{% for key in defaults.keys() %} {{ key }}=\${{"{"}}{{ key }}{{"}"}}{% endfor %}"
+BLQ_CMD="blq run --raw {{ command_name }}{% for key in defaults.keys() %} {{ key }}=\${{"{"}}{{ key }}{{"}"}}{% endfor %}"
 {% else %}
 STANDALONE_CMD="{{ cmd }}"
-BLQ_CMD="blq run {{ command_name }}"
+BLQ_CMD="blq run --raw {{ command_name }}"
 {% endif %}
 
 # === Select Command ===

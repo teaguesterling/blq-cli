@@ -53,6 +53,7 @@ from blq.ext.pipeline import run_pipeline
 from blq.ext.slurm_executor import SlurmExecutor, memory_capped, srun_command
 from blq.ext.slurm_policy import decide_route, load_policy
 from blq.locks import LockHeldError, acquire_lock, release_lock
+from blq.short import run_report
 
 # Logger for lq status messages
 logger = logging.getLogger("blq-cli")
@@ -213,6 +214,12 @@ def _print_run_summary(
             print(f"  ... and {remaining} more", file=sys.stderr)
 
     print(file=sys.stderr)  # Blank line after summary
+
+
+def _wants_report(args: argparse.Namespace) -> bool:
+    """True when the result goes to a pipe and no flag asks for another form."""
+    asked = ("raw", "json", "markdown", "quiet")
+    return not any(getattr(args, a, False) for a in asked) and not sys.stdout.isatty()
 
 
 def _make_event_summary(run_id: int, e: dict) -> EventSummary:
@@ -573,9 +580,9 @@ def _execute_with_live_output(
                 )
                 run_annotators(run_context, annotators, eager_only=True)
 
-            # Finalize live output (move to blob storage) if keeping raw
-            if keep_raw:
-                store.finalize_live_output(attempt_id, "combined")
+            # Keep the log in blob storage, so `blq output` has it. Retention
+            # prunes it. keep_raw only adds the plain file under raw/.
+            store.finalize_live_output(attempt_id, "combined")
 
             # Clean up live directory
             store.cleanup_live_dir(attempt_id)
@@ -653,6 +660,7 @@ def _execute_with_live_output(
             source_name=source_name,
             status_reason=status_reason,
             extension_data=cmd_spec.extension_data or extension_data,
+            log=output,
         )
     finally:
         if held_lock_name:
@@ -1004,6 +1012,7 @@ def _execute_command(
         output_stats=output_stats,
         status_reason=status_reason,
         extension_data=extension_data,
+        log=output,
     )
 
 
@@ -1364,6 +1373,8 @@ def cmd_run(args: argparse.Namespace) -> None:
     no_lock = getattr(args, "no_lock", False)
     wait_lock = getattr(args, "wait_lock", None)
 
+    report = _wants_report(args)
+
     # Execute command with capture
     try:
         result = _execute_command(
@@ -1372,9 +1383,9 @@ def cmd_run(args: argparse.Namespace) -> None:
             source_type="run",
             config=config,
             format_hint=format_hint,
-            quiet=quiet,
+            quiet=quiet or report,
             keep_raw=True if keep_raw else None,
-            error_limit=args.error_limit,
+            error_limit=sys.maxsize if report else args.error_limit,
             capture_env_vars=capture_env_vars,
             timeout=timeout,
             extension_data=ext_data,
@@ -1395,6 +1406,10 @@ def cmd_run(args: argparse.Namespace) -> None:
     elif args.markdown:
         print(result.to_markdown(include_warnings=args.include_warnings))
     else:
+        if report:
+            sys.stdout.write(
+                run_report(result, source_name, args.error_limit, args.include_warnings)
+            )
         # Show summary only in verbose mode
         if verbose:
             _print_run_summary(
@@ -1585,6 +1600,7 @@ def cmd_exec(args: argparse.Namespace) -> None:
     keep_raw = args.keep_raw or structured_output or user_config.keep_raw
 
     # Execute command with capture
+    report = _wants_report(args)
     timeout = getattr(args, "timeout", None)
     result = _execute_command(
         command=command,
@@ -1592,9 +1608,9 @@ def cmd_exec(args: argparse.Namespace) -> None:
         source_type="exec",
         config=config,
         format_hint=args.format,
-        quiet=quiet,
+        quiet=quiet or report,
         keep_raw=True if keep_raw else None,
-        error_limit=args.error_limit,
+        error_limit=sys.maxsize if report else args.error_limit,
         timeout=timeout,
     )
 
@@ -1605,6 +1621,10 @@ def cmd_exec(args: argparse.Namespace) -> None:
     elif args.markdown:
         print(result.to_markdown(include_warnings=args.include_warnings))
     else:
+        if report:
+            sys.stdout.write(
+                run_report(result, source_name, args.error_limit, args.include_warnings)
+            )
         # Show summary only in verbose mode
         if verbose:
             _print_run_summary(

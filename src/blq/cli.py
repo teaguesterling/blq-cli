@@ -334,6 +334,11 @@ def main() -> None:
         help="Timeout in seconds (default: from command config, or no timeout)",
     )
     p_run.add_argument(
+        "--raw",
+        action="store_true",
+        help="Print the raw log through a pipe, not the short report",
+    )
+    p_run.add_argument(
         "--compact",
         choices=["never", "always", "adaptive"],
         default="adaptive",
@@ -408,6 +413,11 @@ def main() -> None:
         "-N",
         action="store_true",
         help="Skip log capture, just run command",
+    )
+    p_exec.add_argument(
+        "--raw",
+        action="store_true",
+        help="Print the raw log through a pipe, not the short report",
     )
     p_exec.add_argument(
         "--compact",
@@ -525,6 +535,13 @@ def main() -> None:
         action="store_true",
         help="Show format detection diagnosis (which formats were tried, scores)",
     )
+    p_output.add_argument(
+        "--max-bytes",
+        type=int,
+        default=8000,
+        metavar="N",
+        help="Cut the result at N bytes, 0 for no limit (default: 8000)",
+    )
     p_output.set_defaults(func=cmd_output)
 
     # events (main command for viewing events with severity filter)
@@ -551,6 +568,13 @@ def main() -> None:
         action="store_true",
         help="Include events with suppressed fingerprints",
     )
+    p_events.add_argument(
+        "--max-bytes",
+        type=int,
+        default=16000,
+        metavar="N",
+        help="Cut the result at N bytes, 0 for no limit (default: 16000)",
+    )
     p_events.set_defaults(func=cmd_events)
 
     # errors (alias for events --severity error)
@@ -571,6 +595,13 @@ def main() -> None:
         action="store_true",
         help="Include events with suppressed fingerprints",
     )
+    p_errors.add_argument(
+        "--max-bytes",
+        type=int,
+        default=16000,
+        metavar="N",
+        help="Cut the result at N bytes, 0 for no limit (default: 16000)",
+    )
     p_errors.set_defaults(func=cmd_errors)
 
     # warnings (alias for events --severity warning)
@@ -589,6 +620,13 @@ def main() -> None:
         "--include-suppressed",
         action="store_true",
         help="Include events with suppressed fingerprints",
+    )
+    p_warnings.add_argument(
+        "--max-bytes",
+        type=int,
+        default=16000,
+        metavar="N",
+        help="Cut the result at N bytes, 0 for no limit (default: 16000)",
     )
     p_warnings.set_defaults(func=cmd_warnings)
 
@@ -948,6 +986,13 @@ def main() -> None:
     p_query.add_argument("--json", "-j", action="store_true", help="Output as JSON")
     p_query.add_argument("--csv", action="store_true", help="Output as CSV")
     p_query.add_argument("--markdown", "--md", action="store_true", help="Output as Markdown table")
+    p_query.add_argument(
+        "--max-bytes",
+        type=int,
+        default=16000,
+        metavar="N",
+        help="Cut the result at N bytes, 0 for no limit (default: 16000)",
+    )
     p_query.set_defaults(func=cmd_query)
 
     # filter (with alias 'f')

@@ -259,6 +259,7 @@ class RunResult:
     source_name: str | None = None  # Tag for run_ref (e.g., "build", "test", "pytest")
     status_reason: str | None = None  # Human-readable explanation for the status
     extension_data: dict[str, Any] | None = None  # Extension data (namespaced by extension)
+    log: str = field(default="", repr=False)  # Raw log; not part of to_json
 
     def to_json(self) -> str:
         """Convert to JSON string."""

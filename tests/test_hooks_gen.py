@@ -123,7 +123,7 @@ class TestGenerateHookScript:
         cmd = RegisteredCommand(name="lint", cmd="ruff check .")
         script = generate_hook_script(cmd)
         assert 'STANDALONE_CMD="ruff check ."' in script
-        assert 'BLQ_CMD="blq run lint"' in script
+        assert 'BLQ_CMD="blq run --raw lint"' in script
 
     def test_template_command_script(self):
         """Script for template command with defaults."""
@@ -404,7 +404,7 @@ class TestGeneratedScriptExecution:
             text=True,
         )
         assert result.returncode == 0
-        assert "blq run test" in result.stdout
+        assert "blq run --raw test" in result.stdout
 
     def test_script_dry_run_standalone_mode(self, initialized_project):
         """Dry run in standalone mode shows direct command."""
