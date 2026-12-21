@@ -51,6 +51,7 @@ from blq.commands import (
     cmd_commands,
     cmd_completions,
     cmd_context,
+    cmd_diff,
     cmd_errors,
     cmd_event,
     cmd_events,
@@ -119,6 +120,7 @@ __all__ = [
     "cmd_report",
     "cmd_completions",
     "cmd_context",
+    "cmd_diff",
     "cmd_errors",
     "cmd_event",
     "cmd_exec",
@@ -606,6 +608,14 @@ def main() -> None:
     p_history.add_argument("--json", "-j", action="store_true", help="Output as JSON")
     p_history.add_argument("--markdown", "-m", action="store_true", help="Output as Markdown")
     p_history.set_defaults(func=cmd_history)
+
+    # diff
+    p_diff = subparsers.add_parser("diff", help="Errors new and fixed between two runs")
+    p_diff.add_argument(
+        "run1", nargs="?", help="Baseline run (e.g. 4 or 'test:4'); alone, the current run"
+    )
+    p_diff.add_argument("run2", nargs="?", help="Current run")
+    p_diff.set_defaults(func=cmd_diff)
 
     # sql
     p_sql = subparsers.add_parser("sql", help="Run arbitrary SQL")

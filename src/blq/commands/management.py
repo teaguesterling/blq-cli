@@ -940,6 +940,32 @@ def cmd_warnings(args: argparse.Namespace) -> None:
     cmd_events(args)
 
 
+def cmd_diff(args: argparse.Namespace) -> None:
+    """Show the errors that are new and fixed between two runs."""
+    from blq.services.query import diff_item, query_diff
+
+    exit_if_no_workspace(args)
+    try:
+        result = query_diff(get_store_for_args(args), args.run1, args.run2)
+    except Exception as e:
+        print(f"blq diff: {e}", file=sys.stderr)
+        sys.exit(1)
+
+    if args.run2 is None:  # say which runs were picked
+        print("compared {} -> {}".format(*result["runs"]), file=sys.stderr)
+    summary = result["summary"]
+    head = [" ".join(f"{key}={summary[key]}" for key in ("fixed", "new", "unchanged"))]
+    serials = [ref.split(":")[-1] for ref in result["runs"]]
+    head.append(f"run {serials[0]} {summary['run1']}, run {serials[1]} {summary['run2']}")
+    if "commands" in result:
+        first, second = (" ".join(c.split()) for c in result["commands"])
+        head.append(f"different commands: `{first}` -> `{second}`")
+    print("; ".join(head))
+    for key in ("new", "fixed"):
+        for event in result[key]:
+            print(f"{key.upper()} {': '.join(diff_item(event).values())}")
+
+
 def cmd_history(args: argparse.Namespace) -> None:
     """Show run history.
 
@@ -1155,7 +1181,7 @@ _blq_completions() {
     commands="init run r exec e import capture status errors warnings"
     commands="$commands summary history sql shell prune formats event"
     commands="$commands context commands register unregister sync"
-    commands="$commands query q filter f serve completions"
+    commands="$commands query q filter f serve completions diff"
 
     # Complete commands
     if [[ ${COMP_CWORD} -eq 1 ]]; then
@@ -1251,6 +1277,7 @@ _blq() {
         'warnings:Show recent warnings'
         'summary:Aggregate summary'
         'history:Show run history'
+        'diff:Errors new and fixed between two runs'
         'sql:Run arbitrary SQL'
         'shell:Interactive SQL shell'
         'prune:Remove old logs'
@@ -1392,6 +1419,7 @@ complete -c blq -n "__fish_use_subcommand" -a errors -d "Show recent errors"
 complete -c blq -n "__fish_use_subcommand" -a warnings -d "Show recent warnings"
 complete -c blq -n "__fish_use_subcommand" -a summary -d "Aggregate summary"
 complete -c blq -n "__fish_use_subcommand" -a history -d "Show run history"
+complete -c blq -n "__fish_use_subcommand" -a diff -d "New and fixed errors"
 complete -c blq -n "__fish_use_subcommand" -a sql -d "Run arbitrary SQL"
 complete -c blq -n "__fish_use_subcommand" -a shell -d "Interactive SQL shell"
 complete -c blq -n "__fish_use_subcommand" -a prune -d "Remove old logs"

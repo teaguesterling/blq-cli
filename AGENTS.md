@@ -487,7 +487,7 @@ All tools are namespaced by the server name `blq`, so they appear as `run`, `que
 | `output` | `ref?`, `grep?`, `context?`, `lines?` | Get raw output |
 | `status` | (none) | Get status summary |
 | `history` | `limit?`, `source?`, `status?` | Get run history |
-| `diff` | `run1`, `run2` | Compare errors between runs |
+| `diff` | `run1?`, `run2?` | New and fixed errors between runs |
 | `query` | `sql?`, `filter?`, `limit?` | SQL or filter expressions |
 | `commands` | (none) | List registered commands |
 | `register_command` | `name`, `cmd?`, `tpl?`, `defaults?`, `run_now?`, `force?` | Register a command |
@@ -625,7 +625,10 @@ Pre-built prompts that guide agents through common workflows:
 **`diff` returns:**
 ```json
 {
+  "runs": ["test:4", "test:5"],
   "summary": {
+    "run1": "FAIL exit=1",
+    "run2": "FAIL exit=1",
     "run1_errors": 5,
     "run2_errors": 3,
     "fixed": 3,
@@ -633,13 +636,16 @@ Pre-built prompts that guide agents through common workflows:
     "unchanged": 2
   },
   "fixed": [
-    {"file_path": "src/old.c", "message": "fixed error"}
+    {"at": "src/old.c", "message": "2 of 3: 'y' undeclared"},
+    {"at": "tests/test_a.py::test_x", "message": "assert 1 == 2"}
   ],
   "new": [
-    {"ref": "2:5", "file_path": "src/new.c", "line_number": 10, "message": "new error"}
+    {"at": "src/new.c:10", "message": "new error"}
   ]
 }
 ```
+Both runs are optional. `commands` is added when the two runs ran different
+commands. The result is `{"error": ...}` when a run cannot be compared.
 
 **`commands` returns:**
 ```json
