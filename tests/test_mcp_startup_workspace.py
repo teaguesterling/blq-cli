@@ -49,15 +49,12 @@ def test_exec_in_fresh_repo_creates_self_ignoring_workspace_at_toplevel(repo):
     assert _git(repo, "status", "--porcelain", "--untracked-files=all") == ""
 
 
-@pytest.mark.parametrize("call", ["exec", "run"])
-def test_outside_git_is_a_structured_no_workspace(tmp_path, call):
-    impl = serve._exec_impl if call == "exec" else serve._run_impl
+def test_outside_git_the_workspace_goes_in_the_start_folder(tmp_path):
+    result = serve._exec_impl("echo hello", root=str(tmp_path))
 
-    result = impl("echo hello", root=str(tmp_path))
-
-    assert result["error"] == "no_workspace", result
-    assert "cwd=" in result["hint"]
-    assert not (tmp_path / ".bird").exists()
+    assert result["status"] == "OK", result
+    assert result["workspace_created"] is True
+    assert (tmp_path / ".bird").is_dir()
 
 
 def test_unknown_run_in_new_workspace_names_exec(repo):

@@ -385,3 +385,14 @@ async def test_analyze_regression_reports_an_unknown_run(two_runs):
 
     assert "unknown run '98'" in text
     assert "| Errors |" not in text
+
+
+def test_cli_diff_without_workspace(tmp_path, monkeypatch):
+    """A read before the first run is not an error, and it creates nothing."""
+    monkeypatch.chdir(tmp_path)
+
+    result = _blq("diff")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "no runs yet; run `blq exec <command>`\n"
+    assert not (tmp_path / ".bird").exists()

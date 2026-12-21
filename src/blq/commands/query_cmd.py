@@ -17,6 +17,7 @@ import pandas as pd  # type: ignore[import-untyped]
 
 from blq.commands.core import (
     BlqConfig,
+    exit_if_no_workspace,
     get_store_for_args,
 )
 from blq.query import LogQuery
@@ -185,6 +186,7 @@ def cmd_query(args: argparse.Namespace) -> None:
     # Get lq_dir for stored queries
     lq_dir = None
     if not source:
+        exit_if_no_workspace(args)
         lq_dir = BlqConfig.ensure().lq_dir
 
     try:
@@ -296,6 +298,7 @@ def cmd_filter(args: argparse.Namespace) -> None:
 
 def cmd_sql(args: argparse.Namespace) -> None:
     """Run arbitrary SQL."""
+    exit_if_no_workspace(args)
     sql = " ".join(args.query)
     try:
         store = get_store_for_args(args)
