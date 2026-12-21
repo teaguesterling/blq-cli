@@ -313,8 +313,20 @@ def test_piped_exec_names_its_log_before_the_command_ends(project):
 
 def test_a_killed_piped_exec_is_never_0_bytes(project):
     done = subprocess.run(
-        ["timeout", "4", sys.executable, "-m", "blq", "exec", "--name", "k", "--",
-         "sh", "-c", "echo started-marker; sleep 30"],
+        [
+            "timeout",
+            "4",
+            sys.executable,
+            "-m",
+            "blq",
+            "exec",
+            "--name",
+            "k",
+            "--",
+            "sh",
+            "-c",
+            "echo started-marker; sleep 30",
+        ],
         cwd=project,
         capture_output=True,
         text=True,
@@ -358,9 +370,7 @@ def test_grep_note_keeps_context_and_case(project):
 
 def test_failure_report_ends_with_the_log_tail_and_names_the_log(project):
     """One parsed error must not hide the failure that is not parsed (finding 4)."""
-    script = (
-        'echo "a.c:1:1: error: harmless"; seq 100; echo "FATAL linker exploded"; exit 3'
-    )
+    script = 'echo "a.c:1:1: error: harmless"; seq 100; echo "FATAL linker exploded"; exit 3'
     done = blq(project, "exec", "--name", "x", script)
 
     out = done.stdout.splitlines()
@@ -391,8 +401,11 @@ def test_stored_logs_stay_under_the_limit(project, tmp_path):
     for _ in range(6):
         blq(project, "exec", "--name", "r", make, XDG_CONFIG_HOME=str(tmp_path / "xdg"))
 
-    blobs = sum(f.stat().st_size for f in (project / ".bird").rglob("*") if f.is_file()
-                and "blobs" in f.parts)
+    blobs = sum(
+        f.stat().st_size
+        for f in (project / ".bird").rglob("*")
+        if f.is_file() and "blobs" in f.parts
+    )
     newest = blq(project, "output", "r:6", "-t", "1")
     oldest = blq(project, "output", "r:1")
 
