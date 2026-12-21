@@ -26,6 +26,7 @@ Unlike `blq run`, which operates on registered commands, `exec` runs any shell c
 | `--name NAME` | `-n` | Source name (default: derived from command) |
 | `--format FORMAT` | `-f` | Parse format hint (default: auto) |
 | `--keep-raw` | `-r` | Keep raw output file in `.bird/raw/` |
+| `--raw` | | Print the raw log through a pipe, not the short report |
 | `--json` | `-j` | Output structured JSON result |
 | `--markdown` | `-m` | Output markdown summary |
 | `--quiet` | `-q` | Suppress streaming output |
@@ -89,6 +90,29 @@ blq exec --json --include-warnings make
 ```bash
 blq exec --json --error-limit 5 make
 ```
+
+## Output Through a Pipe
+
+On a terminal, `blq exec` streams the command's output. When stdout is not a
+terminal, it prints a short report when the command ends:
+
+```console
+$ blq exec make -k | cat
+RUN ref=build:1 log: blq output build:1
+FAIL exit=2 errors=23 warnings=0 ref=build:1
+alpha.c: 9
+beta.c: 8
+gamma.c: 6
+alpha.c:3:5: 'thing' undeclared
+...
++3 more: blq errors build:1 -n 23
+23x 'thing' undeclared
+```
+
+A log that is shorter than its report is printed whole, with the first line of
+the report after it. The exit code is the command's. Use `--raw` for the raw log,
+and `blq output REF` to read the log of a run. The first line, `RUN ref=...`,
+is printed before the command starts, so a run that is killed still names its log.
 
 ## Verbosity Control
 

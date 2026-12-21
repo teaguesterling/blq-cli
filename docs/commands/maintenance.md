@@ -85,6 +85,8 @@ blq config set storage.prune_interval_minutes 60  # Check at most every 60 minut
 blq config set storage.prune_days 30         # Remove data older than 30 days
 ```
 
+Separately, and always on, the stored log of each run is limited: after a run, the oldest logs are removed until all stored logs fit in `storage.max_log_mb` (default 200; 0 for no limit). Runs and events stay, and `blq output REF` says that the log is gone. `blq clean prune --max-size MB` removes whole runs.
+
 Autoprune uses a time-based trigger (checks `.bird/.last_prune` timestamp) rather than running on every command. When triggered, it applies limits in order: age, then run count, then size.
 
 Project-level overrides can be set in `.bird/config.toml`:

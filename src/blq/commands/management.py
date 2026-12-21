@@ -7,9 +7,13 @@ Handles status, errors, warnings, summary, history, and prune operations.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
+import shlex
 import shutil
 import sys
 import time
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 
 import duckdb
@@ -29,6 +33,13 @@ from blq.output import (
     format_status,
     get_default_limit,
     get_output_format,
+)
+from blq.short import (
+    LISTING_BYTES,
+    OUTPUT_BYTES,
+    bounded_log,
+    fit_rows,
+    short_event,
 )
 from blq.storage import BlqStorage
 
@@ -188,7 +199,7 @@ def cmd_info(args: argparse.Namespace) -> None:
                 """).df()
 
             if attempt_result.empty:
-                print(f"Run {ref_arg} not found", file=sys.stderr)
+                print(f"Run {ref_arg} not found; list the runs: blq history", file=sys.stderr)
                 sys.exit(1)
 
             run_data = attempt_result.to_dict(orient="records")[0]
@@ -290,6 +301,8 @@ def _show_live_output(
     tail_lines: int | None,
     head_lines: int | None,
     follow: bool,
+    ref: str = "+1",
+    max_bytes: int = OUTPUT_BYTES,
 ) -> None:
     """Show output from live directory (for running commands)."""
     # Print run info header
@@ -339,13 +352,13 @@ def _show_live_output(
             print("\n--- Stopped following ---", file=sys.stderr)
     else:
         # Just read current content
-        content = store.read_live_output(attempt_id, "combined", tail=tail_lines)
+        content = store.read_live_output(attempt_id, "combined")
         if content:
-            if head_lines:
-                lines = content.split("\n")[:head_lines]
-                print("\n".join(lines))
-            else:
-                print(content, end="")
+            lines = content.splitlines()
+            command = f"blq output {ref}"
+            sys.stdout.write(
+                bounded_log(lines, command, head_lines, tail_lines, max_bytes=max_bytes)
+            )
         else:
             print("(no output yet)")
 
@@ -474,6 +487,8 @@ def _show_stored_output(
     grep_pattern: str | None = None,
     grep_context: int = 0,
     grep_case_insensitive: bool = True,
+    ref: str = "+1",
+    max_bytes: int = OUTPUT_BYTES,
 ) -> None:
     """Show output from blob storage (for completed commands)."""
     # Get output from blob storage
@@ -483,27 +498,42 @@ def _show_stored_output(
         content_bytes = store.read_output(attempt_id, "stdout")
 
     if not content_bytes:
-        print("(no output stored)")
+        print(
+            f"no log stored for {ref}: it printed nothing, was recorded without one, or lost it "
+            "to the max_log_mb limit (rerun with `blq exec --keep-raw`)"
+        )
         return
 
     content = content_bytes.decode("utf-8", errors="replace")
+    command = f"blq output {ref}"
+    searched = bool(grep_pattern or lines_spec)
 
-    if grep_pattern:
-        _search_content(content, grep_pattern, grep_context, grep_case_insensitive)
-    elif lines_spec:
-        _show_lines_with_read_lines(content, lines_spec)
-    elif tail_lines:
-        lines = content.split("\n")
-        # Handle trailing newline
-        if lines and lines[-1] == "":
-            lines = lines[:-1]
-        output_lines = lines[-tail_lines:]
-        print("\n".join(output_lines))
-    elif head_lines:
-        lines = content.split("\n")[:head_lines]
-        print("\n".join(lines))
+    # head and tail limit what the search or the line spec selected
+    if searched:
+        selected = io.StringIO()
+        with contextlib.redirect_stdout(selected):
+            if grep_pattern:
+                _search_content(content, grep_pattern, grep_context, grep_case_insensitive)
+            elif lines_spec:
+                _show_lines_with_read_lines(content, lines_spec)
+        lines = selected.getvalue().splitlines()
+        if lines == ["(no matches found)"]:
+            print(f"no line matched; the end of the log: blq output {ref}")
+            return
+        if grep_pattern:
+            command += f" --grep {shlex.quote(grep_pattern)}"
+            if grep_context:
+                command += f" -C {grep_context}"
+            if not grep_case_insensitive:
+                command += " --no-ignore-case"
+        else:
+            command += f" --lines {shlex.quote(lines_spec or '')}"
     else:
-        print(content, end="")
+        lines = content.splitlines()
+
+    sys.stdout.write(
+        bounded_log(lines, command, head_lines, tail_lines, searched, max_bytes, searched)
+    )
 
 
 def _show_format_diagnosis(content: str) -> None:
@@ -627,7 +657,7 @@ def cmd_output(args: argparse.Namespace) -> None:
             """).df()
 
             if attempt_result.empty:
-                print(f"Run {ref_arg} not found", file=sys.stderr)
+                print(f"Run {ref_arg} not found; list the runs: blq history", file=sys.stderr)
                 sys.exit(1)
 
             run_data = attempt_result.to_dict(orient="records")[0]
@@ -672,7 +702,16 @@ def cmd_output(args: argparse.Namespace) -> None:
                 _show_format_diagnosis(content)
             elif run_status == "pending":
                 # Running command - read from live output
-                _show_live_output(bird_store, attempt_id, run_data, tail_lines, head_lines, follow)
+                _show_live_output(
+                    bird_store,
+                    attempt_id,
+                    run_data,
+                    tail_lines,
+                    head_lines,
+                    follow,
+                    ref_arg,
+                    getattr(args, "max_bytes", OUTPUT_BYTES),
+                )
             else:
                 # Completed command - read from blob storage
                 if follow:
@@ -687,6 +726,8 @@ def cmd_output(args: argparse.Namespace) -> None:
                     grep_pattern,
                     grep_context,
                     grep_case_insensitive,
+                    ref_arg,
+                    getattr(args, "max_bytes", OUTPUT_BYTES),
                 )
         finally:
             bird_store.close()
@@ -845,6 +886,41 @@ def cmd_last(args: argparse.Namespace) -> None:
         sys.exit(1)
 
 
+def _print_events(
+    args: argparse.Namespace,
+    data: list[dict],
+    total: int,
+    source: str | None,
+    output_format: str,
+) -> None:
+    """Print a bounded event listing; say in one line what was left out."""
+    verb = getattr(args, "verb", "events")
+    machine = output_format != "table"
+    if not data and not machine:
+        print(f"no {verb} found; list the runs: blq history")
+        return
+
+    def render(rows: Sequence[dict]) -> str:
+        if output_format == "json":
+            return format_errors(rows, "json") + "\n"
+        lines = format_errors(rows, output_format).splitlines()
+        return "".join(f"{line.rstrip()}\n" for line in lines)
+
+    text, shown = fit_rows(render, data, getattr(args, "max_bytes", LISTING_BYTES))
+    sys.stdout.write(text)
+    note = ""
+    if shown < len(data):
+        note = (
+            f"{shown} of {total} shown: name a run (blq {verb} REF), lower -n, raise "
+            "--max-bytes (0 for no limit), or filter (blq query -f \"ref_file='PATH'\")"
+        )
+    elif shown < total:
+        where = f" {source}" if source else ""
+        note = f"{shown} of {total} shown: blq {verb}{where} -n {total}"
+    if note:
+        print(note, file=sys.stderr if machine else sys.stdout)
+
+
 def cmd_events(args: argparse.Namespace) -> None:
     """Show events with optional severity filter.
 
@@ -915,8 +991,13 @@ def cmd_events(args: argparse.Namespace) -> None:
         """).df()
 
         data = result.to_dict(orient="records")
-        output_format = get_output_format(args)
-        print(format_errors(data, output_format))
+        if not getattr(args, "all_fields", False):
+            data = [short_event(row) for row in data]
+        total = len(data)
+        if len(data) >= limit:
+            count = store.sql(f"SELECT COUNT(*) FROM blq_load_events() WHERE {where}").fetchone()
+            total = count[0] if count else total
+        _print_events(args, data, total, source, get_output_format(args))
     except duckdb.Error as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
@@ -925,6 +1006,7 @@ def cmd_events(args: argparse.Namespace) -> None:
 def cmd_errors(args: argparse.Namespace) -> None:
     """Show recent errors (alias for `blq events --severity error`)."""
     args.severity = "error"
+    args.verb = "errors"
     # Ensure include_suppressed attribute exists
     if not hasattr(args, "include_suppressed"):
         args.include_suppressed = False
@@ -934,6 +1016,7 @@ def cmd_errors(args: argparse.Namespace) -> None:
 def cmd_warnings(args: argparse.Namespace) -> None:
     """Show recent warnings (alias for `blq events --severity warning`)."""
     args.severity = "warning"
+    args.verb = "warnings"
     # Ensure include_suppressed attribute exists
     if not hasattr(args, "include_suppressed"):
         args.include_suppressed = False

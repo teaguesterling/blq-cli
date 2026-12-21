@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+### Changed — short results on the command line
+
+- **Breaking for scripts, piped `exec` and `run`:** when stdout is not a terminal,
+  `blq exec` and `blq run` print a short report, not the raw log. The first line
+  is `RUN ref=REF log: blq output REF`, printed before the command starts. If a
+  signal ends the run, a `KILLED exit=N ref=REF ...` line follows. A log shorter
+  than the report is printed whole. Pass `--raw` to get the raw log through a
+  pipe, as before. A terminal, `--json`, `--markdown` and `--quiet` are
+  unchanged. Regenerate hook and CI scripts (`blq hooks generate`,
+  `blq ci generate`), so that they pass `--raw`.
+- **Breaking for scripts, `query`, `events`, `errors`, `warnings` with `--json`
+  or `--csv`:** they print short columns (ref, severity, file, line, column,
+  test name, message) and stop at 16,000 bytes at a whole row. A script that
+  needs every row and every field passes `--max-bytes 0`, plus `-s '*'` for
+  `query` or `--all-fields` for `events`, `errors` and `warnings`
+  (`-n N` sets the row count of the last three).
+- Every captured run keeps its log for `blq output`. The stored logs of all runs
+  are limited to 200 MB by default, oldest first; runs and events stay and
+  `blq output` says that the log is gone. Set `storage.max_log_mb` in the user
+  config or in `.bird/config.toml` to change the limit, 0 for none.
+  `blq clean prune --max-size MB` removes whole runs to keep all output under
+  MB. `--keep-raw` still adds the plain file under `.bird/raw/`.
+- `blq output` shows 50 lines and at most 8,000 bytes unless asked for more.
+  `--head` and `--tail` limit the lines after `--grep`.
+- A failed piped run ends its report with the last 10 lines of the log and names
+  `blq output REF`, unless an error already listed explains each of them.
+
 ### Changed — no init step
 
 - CLI `blq exec` and `blq run -R`, and MCP `exec` and `register_command`, make

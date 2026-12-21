@@ -714,6 +714,46 @@ class BlqStorage:
 
         return self._delete_invocations(to_delete)
 
+    def prune_logs_by_size(self, max_mb: int) -> int:
+        """Remove the oldest stored run logs until the rest fit in max_mb.
+
+        Runs and their events stay; `blq output REF` says that the log is gone.
+
+        Args:
+            max_mb: Size limit for all stored logs in megabytes; 0 means none
+
+        Returns:
+            Number of logs removed
+        """
+        if max_mb <= 0:
+            return 0
+
+        total = self.total_output_size()
+        limit = max_mb * 1024 * 1024
+        if total <= limit:
+            return 0
+
+        rows = self._conn.execute(
+            """
+            SELECT o.id, o.byte_length
+            FROM outputs o LEFT JOIN invocations i ON i.id = o.invocation_id
+            ORDER BY i.timestamp ASC NULLS FIRST
+            """
+        ).fetchall()
+
+        doomed: list[str] = []
+        for output_id, size in rows:
+            if total <= limit:
+                break
+            doomed.append(str(output_id))
+            total -= size
+
+        if doomed:
+            placeholders = ",".join("?" * len(doomed))
+            self._conn.execute(f"DELETE FROM outputs WHERE id IN ({placeholders})", doomed)
+            self.cleanup_blobs()
+        return len(doomed)
+
     def cleanup_blobs(self) -> tuple[int, int]:
         """Remove orphaned blobs not referenced by any output.
 

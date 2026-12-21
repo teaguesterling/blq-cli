@@ -185,7 +185,7 @@ blq sql "SELECT date, source_name, COUNT(*) as errors
 ```bash
 blq query -s ref_file,message              # Table (default)
 blq query --json                           # JSON
-blq query --csv > errors.csv               # CSV
+blq query -s '*' --max-bytes 0 --csv > errors.csv  # CSV, every row and field
 blq query --markdown                       # Markdown table
 ```
 
