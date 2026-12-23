@@ -1473,14 +1473,28 @@ def main() -> None:
         args.func(args)
 
 
+def _has_third_party_plugin() -> bool:
+    """True if an installed distribution other than blq-cli adds a blq plugin."""
+    from importlib.metadata import entry_points
+
+    for group in ("blq.extensions", "blq.annotators", "blq.sandbox.engines"):
+        for ep in entry_points(group=group):
+            name = ep.dist.name if ep.dist else None
+            if name is None or name.lower().replace("_", "-") != "blq-cli":
+                return True
+    return False
+
+
 def _without_pandas(func: Any, args: Any) -> None:
     """Run func(args) so that DuckDB does not import pandas (about 0.5 s).
 
     DuckDB imports pandas on its own at the first query that has a parameter.
     exec and run read no data frames, so a None entry in sys.modules makes that
-    import fail quietly. The entry goes away afterwards.
+    import fail quietly. The entry goes away afterwards. The guard stays off when
+    a distribution other than blq-cli adds a plugin entry point, because that
+    plugin may import pandas.
     """
-    if "pandas" in sys.modules:
+    if "pandas" in sys.modules or _has_third_party_plugin():
         func(args)
         return
     sys.modules["pandas"] = None  # type: ignore[assignment]
