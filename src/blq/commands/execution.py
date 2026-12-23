@@ -53,7 +53,7 @@ from blq.ext.pipeline import run_pipeline
 from blq.ext.slurm_executor import SlurmExecutor, memory_capped, srun_command
 from blq.ext.slurm_policy import decide_route, load_policy
 from blq.locks import LockHeldError, acquire_lock, release_lock
-from blq.short import run_report
+from blq.short import DISPLAY_MODES, resolve_display, run_report
 
 # Logger for lq status messages
 logger = logging.getLogger("blq-cli")
@@ -216,10 +216,40 @@ def _print_run_summary(
     print(file=sys.stderr)  # Blank line after summary
 
 
-def _wants_report(args: argparse.Namespace) -> bool:
-    """True when the result goes to a pipe and no flag asks for another form."""
-    asked = ("raw", "json", "markdown", "quiet")
-    return not any(getattr(args, a, False) for a in asked) and not sys.stdout.isatty()
+#: Seconds after which a piped run that is still going names its ref (see `announce`).
+ANNOUNCE_SECONDS = 2.0
+
+
+def _announce_run(ref: str) -> None:
+    sys.stdout.write(f"RUN ref={ref} log: blq output {ref}\n")
+    sys.stdout.flush()
+
+
+def _display(args: argparse.Namespace, user_config) -> tuple[str, bool, bool]:
+    """Decide the display: (mode, print a report after the run, set COLUMNS for the child).
+
+    The mode is the flag, then BLQ_DISPLAY, then the config key, then `auto`.
+    `--raw` and `--summary` are short forms of `--display raw` and `--display summary`;
+    two that disagree exit 2 before anything runs. `auto` is `raw` on a terminal.
+    `--json`, `--markdown` and `--quiet` keep their own output.
+    """
+    asked = {
+        "--raw": "raw" if getattr(args, "raw", False) else None,
+        "--summary": "summary" if getattr(args, "summary", False) else None,
+        "--display": getattr(args, "display", None),
+    }
+    named = {flag: mode for flag, mode in asked.items() if mode in DISPLAY_MODES}
+    if len(set(named.values())) > 1:
+        shown = " and ".join(
+            f"{flag} {mode}" if flag == "--display" else flag for flag, mode in named.items()
+        )
+        print(f"blq: {shown} disagree; give one display mode", file=sys.stderr)
+        sys.exit(2)
+    flag = next(iter(named.values()), None) or getattr(args, "display", None)
+    mode = resolve_display(flag, getattr(user_config, "display", None))
+    raw = mode == "raw" or (mode == "auto" and sys.stdout.isatty())
+    structured = any(getattr(args, a, False) for a in ("json", "markdown", "quiet"))
+    return mode, not raw and not structured, not raw
 
 
 def _make_event_summary(run_id: int, e: dict) -> EventSummary:
@@ -257,6 +287,7 @@ def _execute_with_live_output(
     wait_lock: int | None = None,
     slurm: bool | dict[str, Any] | None = None,
     announce: bool = False,
+    columns: bool = True,
 ) -> RunResult:
     """Execute command with live output streaming (attempts/outcomes pattern).
 
@@ -279,8 +310,9 @@ def _execute_with_live_output(
         config: BlqConfig with project settings
         format_hint: Log format hint for parsing
         quiet: If True, don't stream command output to stdout
-        announce: If True, print the run ref and the log command before the command
-            starts, and a status line if a signal ends it
+        announce: If True, name the run ref and the log command on stdout when the command
+            is still running after ANNOUNCE_SECONDS, and print a status line if a signal ends it
+        columns: If False, leave COLUMNS alone in the child (raw display)
         keep_raw: If True, save raw log output to blob storage
         error_limit: Maximum number of errors to include in result
         session_id: Optional session ID for grouping related runs
@@ -420,24 +452,37 @@ def _execute_with_live_output(
         executor: Executor
         policy = load_policy()
         if policy is None:
-            executor = LocalExecutor(quiet=quiet, live_output_path=live_output_path)
+            executor = LocalExecutor(
+                quiet=quiet, live_output_path=live_output_path, columns=columns
+            )
         else:
             route = decide_route(policy, cmd_spec.cwd, slurm, {**os.environ, **cmd_spec.env})
-            executor = SlurmExecutor(route, policy, quiet=quiet, live_output_path=live_output_path)
+            executor = SlurmExecutor(
+                route, policy, quiet=quiet, live_output_path=live_output_path, columns=columns
+            )
 
         # Run the pipeline: prepare -> execute -> collect
         ref = f"{source_name}:{run_id}"
+        announcer: threading.Timer | None = None
         if announce:
-            sys.stdout.write(f"RUN ref={ref} log: blq output {ref}\n")
-            sys.stdout.flush()
+            # A short run prints no start line. A long one must not look dead, and a
+            # watcher that kills it must have the ref.
+            announcer = threading.Timer(ANNOUNCE_SECONDS, _announce_run, args=(ref,))
+            announcer.daemon = True
+            announcer.start()
         try:
             exec_result = run_pipeline(cmd_spec, ordered, executor)
         except (KeyboardInterrupt, SystemExit) as stop:
+            if announcer:
+                announcer.cancel()
             if announce:
                 code = 130 if isinstance(stop, KeyboardInterrupt) else stop.code
                 sys.stdout.write(f"KILLED exit={code} ref={ref} log: blq output {ref}\n")
                 sys.stdout.flush()
             raise
+
+        if announcer:
+            announcer.cancel()
 
         # Update PID in live metadata (filesystem) and DB
         if exec_result.pid is not None:
@@ -699,6 +744,7 @@ def _execute_command(
     wait_lock: int | None = None,
     slurm: bool | dict[str, Any] | None = None,
     announce: bool = False,
+    columns: bool = True,
 ) -> RunResult:
     """Execute a command and capture its output.
 
@@ -747,6 +793,7 @@ def _execute_command(
             wait_lock=wait_lock,
             slurm=slurm,
             announce=announce,
+            columns=columns,
         )
 
     # Legacy parquet mode - write everything at the end
@@ -810,7 +857,7 @@ def _execute_command(
             stderr=subprocess.STDOUT,
             text=True,
             start_new_session=True,
-            env=capture_env(),
+            env=capture_env(columns=columns),
         )
 
         output_lines: list[str] = []
@@ -1389,7 +1436,7 @@ def cmd_run(args: argparse.Namespace) -> None:
     no_lock = getattr(args, "no_lock", False)
     wait_lock = getattr(args, "wait_lock", None)
 
-    report = _wants_report(args)
+    display, report, columns = _display(args, user_config)
 
     # Execute command with capture
     try:
@@ -1401,6 +1448,7 @@ def cmd_run(args: argparse.Namespace) -> None:
             format_hint=format_hint,
             quiet=quiet or report,
             announce=report,
+            columns=columns,
             keep_raw=True if keep_raw else None,
             error_limit=sys.maxsize if report else args.error_limit,
             capture_env_vars=capture_env_vars,
@@ -1425,7 +1473,7 @@ def cmd_run(args: argparse.Namespace) -> None:
     else:
         if report:
             sys.stdout.write(
-                run_report(result, source_name, args.error_limit, args.include_warnings)
+                run_report(result, source_name, args.error_limit, args.include_warnings, display)
             )
         # Show summary only in verbose mode
         if verbose:
@@ -1639,7 +1687,7 @@ def cmd_exec(args: argparse.Namespace) -> None:
     keep_raw = args.keep_raw or structured_output or user_config.keep_raw
 
     # Execute command with capture
-    report = _wants_report(args)
+    display, report, columns = _display(args, user_config)
     timeout = getattr(args, "timeout", None)
     result = _execute_command(
         command=command,
@@ -1649,6 +1697,7 @@ def cmd_exec(args: argparse.Namespace) -> None:
         format_hint=args.format,
         quiet=quiet or report,
         announce=report,
+        columns=columns,
         keep_raw=True if keep_raw else None,
         error_limit=sys.maxsize if report else args.error_limit,
         timeout=timeout,
@@ -1663,7 +1712,7 @@ def cmd_exec(args: argparse.Namespace) -> None:
     else:
         if report:
             sys.stdout.write(
-                run_report(result, source_name, args.error_limit, args.include_warnings)
+                run_report(result, source_name, args.error_limit, args.include_warnings, display)
             )
         # Show summary only in verbose mode
         if verbose:

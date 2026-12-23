@@ -22,11 +22,12 @@ For ad-hoc shell commands, use `blq exec` instead.
 | `--name NAME` | `-n` | Source name (default: command name) |
 | `--format FORMAT` | `-f` | Parse format hint (default: auto) |
 | `--keep-raw` | `-r` | Keep raw output file in `.bird/raw/` |
-| `--raw` | | Print the raw log through a pipe, not the short report |
+| `--display MODE` | | `raw`, `highlights`, `summary` or `auto` (default). See [Display](#display) |
+| `--raw` | | Same as `--display raw` |
 | `--json` | `-j` | Output structured JSON result |
 | `--markdown` | `-m` | Output markdown summary |
 | `--quiet` | `-q` | Suppress streaming output |
-| `--summary` | `-s` | Show brief summary (errors/warnings count) |
+| `--summary` | `-s` | Same as `--display summary` |
 | `--verbose` | `-v` | Show all blq status messages |
 | `--include-warnings` | `-w` | Include warnings in structured output |
 | `--error-limit N` | | Max errors/warnings in output (default: 20) |
@@ -133,12 +134,11 @@ blq run --json --error-limit 5 build
 ## Output Through a Pipe
 
 On a terminal, `blq run` streams the command's output. When stdout is not a
-terminal, it prints a short report when the command ends:
+terminal, it prints the whole log when it is short, and a report when it is long
+(see [Display](#display)):
 
 ```console
 $ blq run build | cat
-RUN ref=build:1 log: blq output build:1
-FAIL exit=2 errors=23 warnings=0 ref=build:1
 alpha.c: 9
 beta.c: 8
 gamma.c: 6
@@ -146,12 +146,34 @@ alpha.c:3:5: 'thing' undeclared
 ...
 +3 more: blq errors build:1 -n 23
 23x 'thing' undeclared
+46 log lines: blq output build:1
+FAIL exit=2 errors=23 warnings=0 ref=build:1
 ```
 
-A log that is shorter than its report is printed whole, with the first line of
-the report after it. The exit code is the command's. Use `--raw` for the raw log,
-and `blq output REF` to read the log of a run. The first line, `RUN ref=...`,
-is printed before the command starts, so a run that is killed still names its log.
+## Display
+
+`--display MODE` says what `blq run` prints. stderr is merged into stdout, as
+the command's log holds both.
+
+| Mode | Prints |
+|------|--------|
+| `raw` | The command's own output, live, with nothing added. blq does not set `COLUMNS`. |
+| `highlights` | Count per file, each failure with its detail lines (up to 2,000 bytes), the tool's own last line, a line that names `blq output REF`, and the status line. |
+| `summary` | The tool's own last line and the status line. |
+| `auto` (default) | On a terminal: `raw`. Through a pipe: the whole log when it is at most 4,000 bytes, else `highlights`. |
+
+The status line, `FAIL exit=2 errors=23 warnings=0 ref=build:1`, is the last
+line, once. `auto` and `highlights` set `COLUMNS=200` for the parser and shorten
+only long runs of `=`, `_`, `-` or space in what they print; the stored log is
+unchanged. The mode comes from the flag, then `BLQ_DISPLAY`, then `run.display` in the
+user config, then `auto`. `BLQ_DISPLAY_BYTES` changes the 4,000-byte limit. A
+wrong value is named on stderr and skipped; the command still runs. `--raw` and
+`--summary` that disagree with `--display` exit 2. The exit code is the
+command's own. `--compact` is deprecated.
+
+A run that is still going after 2 seconds prints `RUN ref=... log: blq output
+REF` at that point, so that a run that is killed still names its log. A signal
+that ends the run prints `KILLED exit=N ref=...`.
 
 ## Verbosity Control
 

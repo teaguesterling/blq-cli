@@ -82,6 +82,7 @@ class UserConfig:
 
         [run]
         show_summary = false      # Always show summary after runs
+        display = "auto"          # raw, highlights, summary or auto (BLQ_DISPLAY and --display win)
         keep_raw = false          # Always keep raw output
 
         [mcp]
@@ -114,6 +115,7 @@ class UserConfig:
 
     # Run preferences
     show_summary: bool = False  # Always show summary after runs
+    display: str | None = None  # raw, highlights, summary, auto; None = auto
     keep_raw: bool = False  # Always keep raw output
 
     # MCP preferences
@@ -193,6 +195,7 @@ class UserConfig:
         default_format = "table"
         default_limit = 20
         show_summary = False
+        display: str | None = None
         keep_raw = False
         mcp_safe_mode = False
         mcp_auto_init = True
@@ -248,6 +251,8 @@ class UserConfig:
                 if isinstance(run_section, dict):
                     if "show_summary" in run_section:
                         show_summary = bool(run_section["show_summary"])
+                    if "display" in run_section:
+                        display = str(run_section["display"])
                     if "keep_raw" in run_section:
                         keep_raw = bool(run_section["keep_raw"])
 
@@ -325,6 +330,7 @@ class UserConfig:
             default_format=default_format,
             default_limit=default_limit,
             show_summary=show_summary,
+            display=display,
             keep_raw=keep_raw,
             mcp_safe_mode=mcp_safe_mode,
             mcp_auto_init=mcp_auto_init,
@@ -391,6 +397,8 @@ class UserConfig:
         run_section: dict[str, Any] = {}
         if self.show_summary:
             run_section["show_summary"] = self.show_summary
+        if self.display:
+            run_section["display"] = self.display
         if self.keep_raw:
             run_section["keep_raw"] = self.keep_raw
         if run_section:

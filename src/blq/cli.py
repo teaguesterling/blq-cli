@@ -293,9 +293,7 @@ def main() -> None:
     p_run.add_argument("--json", "-j", action="store_true", help="Output structured JSON result")
     p_run.add_argument("--markdown", "-m", action="store_true", help="Output markdown summary")
     p_run.add_argument("--quiet", "-q", action="store_true", help="Suppress streaming output")
-    p_run.add_argument(
-        "--summary", "-s", action="store_true", help="Show brief summary (errors/warnings count)"
-    )
+    p_run.add_argument("--summary", "-s", action="store_true", help="Same as --display summary")
     p_run.add_argument("--verbose", "-v", action="store_true", help="Show all blq status messages")
     p_run.add_argument(
         "--dry-run",
@@ -334,16 +332,25 @@ def main() -> None:
         help="Timeout in seconds (default: from command config, or no timeout)",
     )
     p_run.add_argument(
+        "--display",
+        metavar="MODE",
+        default=None,
+        help="What to print: raw (the command's own output, nothing added), highlights "
+        "(failures and the tool's last line), summary (status and the tool's last line), "
+        "auto (default: raw on a terminal; through a pipe the whole log if short, else "
+        "highlights). Also BLQ_DISPLAY and config run.display. stderr is merged into stdout.",
+    )
+    p_run.add_argument(
         "--raw",
         action="store_true",
-        help="Print the raw log through a pipe, not the short report",
+        help="Same as --display raw",
     )
     p_run.add_argument(
         "--compact",
         choices=["never", "always", "adaptive"],
         default="adaptive",
-        help="Output mode: never (always show events), always (show raw output), "
-        "adaptive (show raw if shorter than events). Default: adaptive",
+        help="Deprecated: acts only with --verbose. Output mode: never (always show events), "
+        "always (show raw output), adaptive (show raw if shorter than events).",
     )
     p_run.add_argument(
         "--no-lock",
@@ -387,9 +394,7 @@ def main() -> None:
     p_exec.add_argument("--json", "-j", action="store_true", help="Output structured JSON result")
     p_exec.add_argument("--markdown", "-m", action="store_true", help="Output markdown summary")
     p_exec.add_argument("--quiet", "-q", action="store_true", help="Suppress streaming output")
-    p_exec.add_argument(
-        "--summary", "-s", action="store_true", help="Show brief summary (errors/warnings count)"
-    )
+    p_exec.add_argument("--summary", "-s", action="store_true", help="Same as --display summary")
     p_exec.add_argument("--verbose", "-v", action="store_true", help="Show all blq status messages")
     p_exec.add_argument(
         "--include-warnings",
@@ -415,16 +420,25 @@ def main() -> None:
         help="Skip log capture, just run command",
     )
     p_exec.add_argument(
+        "--display",
+        metavar="MODE",
+        default=None,
+        help="What to print: raw (the command's own output, nothing added), highlights "
+        "(failures and the tool's last line), summary (status and the tool's last line), "
+        "auto (default: raw on a terminal; through a pipe the whole log if short, else "
+        "highlights). Also BLQ_DISPLAY and config run.display. stderr is merged into stdout.",
+    )
+    p_exec.add_argument(
         "--raw",
         action="store_true",
-        help="Print the raw log through a pipe, not the short report",
+        help="Same as --display raw",
     )
     p_exec.add_argument(
         "--compact",
         choices=["never", "always", "adaptive"],
         default="adaptive",
-        help="Output mode: never (always show events), always (show raw output), "
-        "adaptive (show raw if shorter than events). Default: adaptive",
+        help="Deprecated: acts only with --verbose. Output mode: never (always show events), "
+        "always (show raw output), adaptive (show raw if shorter than events).",
     )
     p_exec.set_defaults(func=cmd_exec)
 

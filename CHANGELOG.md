@@ -4,14 +4,20 @@
 
 ### Changed — short results on the command line
 
-- **Breaking for scripts, piped `exec` and `run`:** when stdout is not a terminal,
-  `blq exec` and `blq run` print a short report, not the raw log. The first line
-  is `RUN ref=REF log: blq output REF`, printed before the command starts. If a
-  signal ends the run, a `KILLED exit=N ref=REF ...` line follows. A log shorter
-  than the report is printed whole. Pass `--raw` to get the raw log through a
-  pipe, as before. A terminal, `--json`, `--markdown` and `--quiet` are
-  unchanged. Regenerate hook and CI scripts (`blq hooks generate`,
-  `blq ci generate`), so that they pass `--raw`.
+- **Breaking for scripts, piped `exec` and `run`:** `--display raw|highlights|summary|auto`
+  sets what they print. The default, `auto`, is `raw` on a terminal. Through a
+  pipe it prints the whole log when it is at most 4,000 bytes (after long runs
+  of `=`, `_`, `-` or space are shortened), else the highlights: counts, each
+  failure with its detail lines, the tool's own last line and a line that names
+  `blq output REF`. The last line is always the status line with the ref, once.
+  There is no `RUN ref=...` line before a short run; a run that is still going
+  after 2 seconds prints it, and a signal prints `KILLED exit=N ref=REF ...`.
+  `BLQ_DISPLAY` and `run.display` in the user config set the default;
+  `BLQ_DISPLAY_BYTES` sets the limit. `--raw` is `--display raw` and prints the
+  command's own bytes; blq does not set `COLUMNS` then. `--summary` is
+  `--display summary`. `--compact` is deprecated. A terminal, `--json`,
+  `--markdown` and `--quiet` are unchanged. Regenerate hook and CI scripts
+  (`blq hooks generate`, `blq ci generate`), so that they pass `--raw`.
 - **Breaking for scripts, `query`, `events`, `errors`, `warnings` with `--json`
   or `--csv`:** they print short columns (ref, severity, file, line, column,
   test name, message) and stop at 16,000 bytes at a whole row. A script that
@@ -26,7 +32,7 @@
   MB. `--keep-raw` still adds the plain file under `.bird/raw/`.
 - `blq output` shows 50 lines and at most 8,000 bytes unless asked for more.
   `--head` and `--tail` limit the lines after `--grep`.
-- A failed piped run ends its report with the last 10 lines of the log and names
+- A failed run in `highlights` shows the last 10 lines of the log and names
   `blq output REF`, unless an error already listed explains each of them.
 
 ### Changed — no init step
