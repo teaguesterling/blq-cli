@@ -39,6 +39,7 @@ from blq.commands.core import (
     capture_ci_info,
     capture_environment,
     capture_git_info,
+    detect_format_from_command,
     expand_command,
     find_executable,
     format_command_help,
@@ -110,6 +111,33 @@ def _make_synthetic_exit_event(
         "log_line_start": None,
         "log_line_end": None,
     }
+
+
+# A build driver says nothing about the tool it runs: `make test` may run pytest.
+_DRIVER_FORMATS = {
+    "make_error",
+    "cmake_build",
+    "bazel_build",
+    "gradle_build",
+    "maven_build",
+    "msbuild",
+}
+
+
+def _parse_run(output: str, format_hint: str, command: str) -> tuple[list[dict[str, Any]], str]:
+    """Parse a run's log: the events, and the format hint that produced them.
+
+    On `auto`, the command's tool names the format (duck_hunt's own auto guess reads only the
+    first 8 KB, which misses the summary of a long pytest log). A format that finds no event,
+    and a build driver, leave the log to `auto`, as before.
+    """
+    if format_hint == "auto":
+        guess = detect_format_from_command(command)
+        if guess != "auto" and guess not in _DRIVER_FORMATS:
+            events = parse_log_content(output, guess)
+            if events:
+                return events, guess
+    return parse_log_content(output, format_hint), format_hint
 
 
 def _print_run_summary(
@@ -518,7 +546,7 @@ def _execute_with_live_output(
             cmd_spec.extension_data.setdefault("metrics", {}).update(exec_result.metrics)
 
         # Parse output for events (before opening DB connection)
-        events = parse_log_content(output, format_hint)
+        events, format_hint = _parse_run(output, format_hint, command)
 
         # Generate sandbox context event for failed sandboxed commands
         if cmd_spec.extension_data.get("sandbox") and exit_code != 0:
@@ -970,7 +998,7 @@ def _execute_command(
         raw_file.write_text(output)
 
     # Parse output
-    events = parse_log_content(output, format_hint)
+    events, format_hint = _parse_run(output, format_hint, command)
 
     # Build run metadata
     # tag is the logical command name (how user refers to it, e.g., "build", "test")
