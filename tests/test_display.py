@@ -141,7 +141,7 @@ def test_auto_adds_one_line_to_a_passing_pytest_run(project):
     lines = done.stdout.splitlines()
     assert HEAD.match(lines[-1])
     # the progress line is padded to the terminal width: compare it without its spaces
-    squeeze = lambda text: re.sub(" +", " ", text)  # noqa: E731
+    squeeze = lambda text: re.sub(r"in [\d.]+s", "in Ns", re.sub(" +", " ", text))  # noqa: E731
     assert squeeze("\n".join(lines[:-1]) + "\n") == squeeze(direct.stdout)
     assert PASS_LINE.match(lines[-2])
 
@@ -296,7 +296,10 @@ def test_summary_flag_equals_display_summary(project):
     one = blq(project, "exec", "--name", "t", "--summary", f"{PYTEST} test_one.py")
     two = run(project, "summary", f"{PYTEST} test_one.py")
 
-    assert re.sub(r"t:\d+", "t:N", one.stdout) == re.sub(r"t:\d+", "t:N", two.stdout)
+    def same(text):  # the run number and the timing differ between two runs
+        return re.sub(r"in [\d.]+s", "in Ns", re.sub(r"t:\d+", "t:N", text))
+
+    assert same(one.stdout) == same(two.stdout)
 
 
 def test_compact_still_parses_and_is_marked_deprecated(project):
