@@ -92,7 +92,7 @@ class Executor(Protocol):
 CAPTURE_COLUMNS = 200
 
 
-def capture_env(base: dict[str, str] | None = None) -> dict[str, str]:
+def capture_env(base: dict[str, str] | None = None, columns: bool = True) -> dict[str, str]:
     """Environment for a captured child process.
 
     Anything that formats for a terminal consults COLUMNS (or an ioctl) and
@@ -109,7 +109,10 @@ def capture_env(base: dict[str, str] | None = None) -> dict[str, str]:
     capture — no parser can recover text the tool never printed.
 
     An explicit COLUMNS from the caller wins: someone who set it meant it.
+    With columns=False (`--display raw`) COLUMNS is left alone, so that the tool
+    prints the line widths that it prints without blq.
     """
     env = dict(os.environ if base is None else base)
-    env.setdefault("COLUMNS", str(CAPTURE_COLUMNS))
+    if columns:
+        env.setdefault("COLUMNS", str(CAPTURE_COLUMNS))
     return env

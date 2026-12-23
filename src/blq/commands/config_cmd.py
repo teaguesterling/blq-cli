@@ -94,6 +94,14 @@ CONFIG_SCHEMA: dict[str, dict[str, Any]] = {
         "key": "show_summary",
         "description": "Always show summary after runs",
     },
+    "run.display": {
+        "type": "str",
+        "default": "auto",
+        "attr": "display",
+        "section": "run",
+        "key": "display",
+        "description": "How a run prints through a pipe: raw, highlights, summary or auto",
+    },
     "run.keep_raw": {
         "type": "bool",
         "default": False,

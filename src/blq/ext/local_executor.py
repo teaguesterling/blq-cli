@@ -28,14 +28,21 @@ class LocalExecutor:
 
     name = "local"
 
-    def __init__(self, quiet: bool = False, live_output_path: Path | None = None):
+    def __init__(
+        self,
+        quiet: bool = False,
+        live_output_path: Path | None = None,
+        columns: bool = True,
+    ):
         """
         Args:
             quiet: If True, don't echo output to stdout.
             live_output_path: Path to write live output to (for live inspection).
+            columns: If False, leave COLUMNS alone (raw display).
         """
         self._quiet = quiet
         self._live_output_path = live_output_path
+        self._columns = columns
 
     def execute(self, spec: CommandSpec) -> ExecutionResult:
         """Execute the command as a local subprocess."""
@@ -80,7 +87,9 @@ class LocalExecutor:
 
             # Always via capture_env: a captured child has no TTY, so
             # terminal-formatting tools self-truncate at 80 columns.
-            run_env = capture_env({**os.environ, **spec.env} if spec.env else None)
+            run_env = capture_env(
+                {**os.environ, **spec.env} if spec.env else None, columns=self._columns
+            )
             process = subprocess.Popen(
                 spec.command,
                 shell=True,

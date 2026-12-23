@@ -60,10 +60,10 @@ def test_piped_exec_prints_a_report(project, env):
     done = blq(project, "exec", "--name", "make", "./build.sh", **env)
 
     out = done.stdout.splitlines()
-    assert out.pop(0) == "RUN ref=make:1 log: blq output make:1"
+    assert "RUN ref" not in done.stdout  # a short run prints no start line
     assert done.returncode == 2
-    assert out[0] == "FAIL exit=2 errors=23 warnings=0 ref=make:1"
-    assert out[1:4] == ["alpha.c: 9", "beta.c: 8", "gamma.c: 6"]
+    assert out.pop() == "FAIL exit=2 errors=23 warnings=0 ref=make:1"  # the ref is the last line
+    assert out[0:3] == ["alpha.c: 9", "beta.c: 8", "gamma.c: 6"]
     listed = out[: out.index("+3 more: blq errors make:1 -n 23")]  # the log tail follows
     assert sum(1 for line in listed if line.startswith(("alpha.c:", "beta.c:", "gamma.c:"))) == 23
     assert "alpha.c:3:5: 'thing' undeclared (first use in this function)" in out
@@ -80,38 +80,34 @@ def test_piped_run_prints_the_same_report(project):
     done = blq(project, "run", "make")
 
     assert done.returncode == 2
-    assert done.stdout.startswith(
-        "RUN ref=make:1 log: blq output make:1\nFAIL exit=2 errors=23 warnings=0 ref=make:1\n"
-    )
+    assert done.stdout.endswith("FAIL exit=2 errors=23 warnings=0 ref=make:1\n")
+    assert "alpha.c: 9" in done.stdout
 
 
 def test_short_log_is_printed_whole(project):
     done = blq(project, "exec", "--name", "say", "echo", "hi")
 
-    assert done.stdout == (
-        "RUN ref=say:1 log: blq output say:1\nhi\nOK exit=0 errors=0 warnings=0 ref=say:1\n"
-    )
+    assert done.stdout == "hi\nOK exit=0 errors=0 warnings=0 ref=say:1\n"
 
 
 def test_long_passing_log_is_one_line_and_names_the_log(project):
-    done = blq(project, "exec", "--name", "seq", "seq", "500")
+    done = blq(project, "exec", "--name", "seq", "seq", "3000")
 
     assert done.stdout.splitlines() == [
-        "RUN ref=seq:1 log: blq output seq:1",
+        "3000",
+        "3000 log lines: blq output seq:1",
         "OK exit=0 errors=0 warnings=0 ref=seq:1",
-        "500 log lines: blq output seq:1",
     ]
 
 
 def test_failure_without_parsed_errors_shows_the_end_of_the_log(project):
-    done = blq(project, "exec", "--name", "sh", "seq 500; exit 3")
+    done = blq(project, "exec", "--name", "sh", "seq 3000; exit 3")
 
     out = done.stdout.splitlines()
-    assert out.pop(0) == "RUN ref=sh:1 log: blq output sh:1"
     assert done.returncode == 3
-    assert out[0] == "FAIL exit=3 errors=0 warnings=0 ref=sh:1"
-    assert "500" in out and "1" not in out
-    assert out[-1] == "500 log lines: blq output sh:1"
+    assert out[-1] == "FAIL exit=3 errors=0 warnings=0 ref=sh:1"
+    assert "3000" in out and "1" not in out
+    assert out[-2] == "3000 log lines: blq output sh:1"
 
 
 def test_terminal_output_is_unchanged(project):
@@ -261,7 +257,7 @@ def test_failed_test_is_named_by_an_id_that_can_be_run(project):
     (project / "test_thing.py").write_text("def test_broken():\n    assert 1 + 1 == 3\n")
     cmd = f"{sys.executable} -m pytest -q -rf --tb=no -p no:cacheprovider test_thing.py"
 
-    done = blq(project, "exec", "--name", "t", cmd)
+    done = blq(project, "exec", "--name", "t", "--display", "highlights", cmd)
 
     assert any(
         line.startswith("test_thing.py::test_broken: ") for line in done.stdout.splitlines()
@@ -370,19 +366,20 @@ def test_grep_note_keeps_context_and_case(project):
 
 def test_failure_report_ends_with_the_log_tail_and_names_the_log(project):
     """One parsed error must not hide the failure that is not parsed (finding 4)."""
-    script = 'echo "a.c:1:1: error: harmless"; seq 100; echo "FATAL linker exploded"; exit 3'
+    script = 'echo "a.c:1:1: error: harmless"; seq 3000; echo "FATAL linker exploded"; exit 3'
     done = blq(project, "exec", "--name", "x", script)
 
     out = done.stdout.splitlines()
     assert done.returncode == 3
     assert "FATAL linker exploded" in out
-    assert "blq output x:1" in out[-1]
+    assert "blq output x:1" in out[-2]
+    assert out[-1].startswith("FAIL exit=3 ")
     tail = out[out.index("FATAL linker exploded") - 9 :]
-    assert len(tail) <= 11
+    assert len(tail) <= 12
 
 
 def test_report_tail_is_cut_per_line_at_200_characters(project):
-    done = blq(project, "exec", "--name", "w", "python3 -c 'print(\"y\"*900)'; exit 1")
+    done = blq(project, "exec", "--name", "w", "python3 -c 'print(\"y\"*5000)'; exit 1")
 
     assert max(len(line) for line in done.stdout.splitlines()) <= 203
 

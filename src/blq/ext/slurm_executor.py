@@ -113,12 +113,13 @@ class SlurmExecutor:
         policy: SlurmPolicy | None,
         quiet: bool = False,
         live_output_path: Path | None = None,
+        columns: bool = True,
     ):
         self._route = route
         self._policy = policy
         self._quiet = quiet
         self._live_output_path = live_output_path
-        self._local = LocalExecutor(quiet=quiet, live_output_path=live_output_path)
+        self._local = LocalExecutor(quiet=quiet, live_output_path=live_output_path, columns=columns)
 
     def execute(self, spec: CommandSpec) -> ExecutionResult:
         if self._route.kind == "slurm" and self._route.resources is not None:
