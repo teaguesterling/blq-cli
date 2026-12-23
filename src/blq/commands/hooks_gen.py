@@ -13,9 +13,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from jinja2 import Environment, PackageLoader
-
 if TYPE_CHECKING:
+    from jinja2 import Environment
+
     from blq.commands.core import RegisteredCommand
 
 # Package version - imported lazily to avoid circular imports
@@ -37,6 +37,8 @@ def get_blq_version() -> str:
 
 def get_template_env() -> Environment:
     """Get Jinja2 environment with templates loaded."""
+    from jinja2 import Environment, PackageLoader  # slow to import; hooks only
+
     return Environment(
         loader=PackageLoader("blq", "templates"),
         autoescape=False,  # Shell scripts, not HTML
