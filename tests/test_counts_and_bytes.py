@@ -145,3 +145,120 @@ def test_run_and_exec_agree(project):
     ran = counts(blq(project, "run", "pt"))[0]
 
     assert ran == counts(blq(project, "exec", "--name", "t", command))[0] == FAILURES
+
+
+# ── #70: bytes that are not UTF-8 ────────────────────────────────────
+
+MODES = ["raw", "highlights", "summary", "auto"]
+BAD = b"ok \xff bad\n"
+
+
+@pytest.fixture
+def scripts(project):
+    """Commands whose output is not clean text. Each ends with its own exit code."""
+    files = {
+        "bad.sh": "printf 'ok \\377 bad\\n'; exit 3\n",
+        "bad0.sh": "printf 'ok \\377 bad\\n'; exit 0\n",
+        # A UTF-8 character split over two writes, CR progress lines, a bad byte, no final newline.
+        "tricky.sh": (
+            "printf 'start \\303'; sleep 0.3; printf '\\251 end\\n'\n"
+            "printf 'p 10%%\\rp 50%%\\rp 100%%\\n'\n"
+            "printf 'bad \\377\\376 bytes\\n'\n"
+            "printf 'no final newline'; exit 5\n"
+        ),
+    }
+    for name, text in files.items():
+        (project / name).write_text(text)
+    return project
+
+
+def blq_bytes(cwd, *args, env=None):
+    base = {k: v for k, v in os.environ.items() if k not in ("COLUMNS", "BLQ_DISPLAY")}
+    base["XDG_CONFIG_HOME"] = str(cwd.parent / "xdg")
+    base.pop("BLQ_ACTIVE_ROOT", None)
+    return subprocess.run(
+        [sys.executable, "-m", "blq", *args],
+        cwd=cwd,
+        capture_output=True,
+        env={**base, **(env or {})},
+    )
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("script,code", [("bad.sh", 3), ("bad0.sh", 0), ("tricky.sh", 5)])
+def test_the_exit_code_is_the_commands_own_in_every_mode(scripts, mode, script, code):
+    done = blq_bytes(scripts, "exec", "--name", "t", "--display", mode, f"sh {script}")
+
+    assert b"Traceback" not in done.stderr, done.stderr[-400:]
+    assert done.returncode == code
+
+
+def test_the_exit_code_is_the_commands_own_on_a_terminal(scripts):
+    import pty
+
+    master, slave = pty.openpty()
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "blq", "exec", "sh bad.sh"],
+        cwd=scripts,
+        stdout=slave,
+        stderr=subprocess.PIPE,
+        env={**os.environ, "XDG_CONFIG_HOME": str(scripts.parent / "xdg")},
+    )
+    os.close(slave)
+    seen = b""
+    try:
+        while chunk := os.read(master, 65536):
+            seen += chunk
+    except OSError:
+        pass
+    code = proc.wait()
+    os.close(master)
+
+    assert code == 3
+    assert b"Traceback" not in proc.stderr.read()
+    assert b"ok \xff bad" in seen
+
+
+@pytest.mark.parametrize("timeout", [None, "30"])
+@pytest.mark.parametrize("script", ["bad.sh", "tricky.sh"])
+def test_raw_is_the_commands_own_bytes(scripts, script, timeout):
+    direct = subprocess.run(
+        f"sh {script} 2>&1", shell=True, cwd=scripts, stdout=subprocess.PIPE
+    ).stdout
+    extra = ["--timeout", timeout] if timeout else []
+    done = blq_bytes(scripts, "exec", "--name", "t", "--display", "raw", *extra, f"sh {script}")
+
+    assert done.stdout == direct
+    assert done.returncode == (3 if script == "bad.sh" else 5)
+
+
+@pytest.mark.parametrize("mode", ["highlights", "summary", "auto"])
+def test_text_around_a_bad_byte_is_shown_and_stored(scripts, mode):
+    done = blq_bytes(scripts, "exec", "--name", "t", "--display", mode, "sh bad.sh")
+    stored = blq_bytes(scripts, "output", "t:1")
+
+    assert b"Traceback" not in done.stderr
+    assert "ok \ufffd bad" in stored.stdout.decode("utf-8")
+    assert stored.returncode == 0
+    if mode == "auto":  # a short log is printed whole
+        assert "ok \ufffd bad" in done.stdout.decode("utf-8")
+
+
+def test_raw_output_is_live(scripts):
+    (scripts / "slow.sh").write_text("echo first\nsleep 4\necho last\n")
+    import time
+
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "blq", "exec", "--display", "raw", "sh slow.sh"],
+        cwd=scripts,
+        stdout=subprocess.PIPE,
+        env={**os.environ, "XDG_CONFIG_HOME": str(scripts.parent / "xdg")},
+    )
+    started = time.monotonic()
+    first = proc.stdout.readline()
+    waited = time.monotonic() - started
+    proc.stdout.read()
+    proc.wait()
+
+    assert first == b"first\n"
+    assert waited < 3.5  # the command runs 4 s more: the first line did not wait for it
