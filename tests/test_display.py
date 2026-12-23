@@ -184,6 +184,49 @@ def test_the_stored_log_keeps_the_filler(project):
     assert "=" * 190 in stored
 
 
+FIXTURE_LINES = [
+    "    def f():",
+    "        x = 1" + " " * 96 + "# trailing comment far right",
+    "| col a | col b |",
+    "|-------|" + "-" * 82 + "|",
+    "+" + "-" * 98 + "+",
+    "--- a/f",
+    "-        old" + " " * 82 + "x",
+    '    assert "a        ' + "-" * 76 + '   b" == "a b"',
+    'E   AssertionError: "' + "=" * 96 + '" != "="',
+    "line   with   trailing spaces   ",
+]
+
+
+def test_text_that_is_not_filler_prints_as_plain_in_auto(project):
+    """A compared string of 96 '=' or a gap inside code must not change (review F1)."""
+    script = project / "c1.sh"
+    script.write_text("".join(f"printf '%s\\n' '{line}'\n" for line in FIXTURE_LINES))
+    direct = plain(project, "sh c1.sh")
+    done = run(project, None, "sh c1.sh")
+
+    assert done.stdout.splitlines()[:-1] == direct.stdout.splitlines()
+    assert done.stdout.startswith(direct.stdout)
+
+
+def test_a_header_and_a_progress_line_still_shorten():
+    from blq.short import shorten_filler
+
+    header = "=" * 90 + " short test summary info " + "=" * 90
+    progress = "." * 40 + " " * 150 + "[ 50%]"
+
+    assert len(shorten_filler(header)) == 80 and "short test summary info" in shorten_filler(header)
+    assert len(shorten_filler(progress)) == 80 and shorten_filler(progress).endswith("[ 50%]")
+    assert shorten_filler("=" * 190) == "=" * 80
+
+
+def test_only_a_header_or_a_progress_line_changes():
+    from blq.short import shorten_filler
+
+    for line in FIXTURE_LINES:
+        assert shorten_filler(line) == line, line
+
+
 # ── highlights and summary ───────────────────────────────────────────
 
 

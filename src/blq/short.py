@@ -86,34 +86,36 @@ def resolve_display(
     return "auto"
 
 
-_FILLER = re.compile(r"([=_\- ])\1{7,}")
+_PROGRESS = re.compile(r"( +)\[ *\d+%\]$")
+_RULE = "=_-"
 
 
 def shorten_filler(line: str) -> str:
-    """Cut a long run of one filler character (`=`, `_`, `-`, space) in a line past 80 columns.
+    """Shorten the padding that a tool adds at COLUMNS=200, in a line past 80 columns.
 
-    Only a run of 8 or more goes, and each run keeps at least 3 characters. A tool that pads to
-    COLUMNS=200 so that blq can parse it then prints about what it prints at 80.
+    Only two kinds of line change: a rule such as a pytest header, which starts and
+    ends with a run of 3 or more `=`, `_` or `-`; and the spaces directly before a
+    trailing `[ NN%]`. Each cut keeps at least 3 characters of a rule, 1 space.
+    Any other line is returned as it is: its runs are text the reader needs.
     """
-    line = line.rstrip()
     excess = len(line) - FILLER_COLUMNS
     if excess <= 0:
         return line
-    runs = sorted(_FILLER.finditer(line), key=lambda m: m.end() - m.start(), reverse=True)
-    cuts: dict[int, int] = {}
-    for run in runs:
-        if excess <= 0:
-            break
-        cut = min(excess, run.end() - run.start() - 3)
-        if cut > 0:
-            cuts[run.start()] = cut
-            excess -= cut
-    parts, at = [], 0
-    for start in sorted(cuts):
-        parts.append(line[at:start])
-        at = start + cuts[start]
-    parts.append(line[at:])
-    return "".join(parts)
+    progress = _PROGRESS.search(line)
+    if progress:
+        cut = min(excess, len(progress.group(1)) - 1)
+        return line[: progress.start() + 1] + line[progress.start() + 1 + cut :]
+    if line[0] in _RULE and line[-1] in _RULE:
+        lead = len(line) - len(line.lstrip(line[0]))
+        if lead == len(line):  # the whole line is one run
+            return line[min(excess, len(line) - 3) :]
+        trail = len(line) - len(line.rstrip(line[-1]))
+        if lead >= 3 and trail >= 3:
+            front = min((excess + 1) // 2, lead - 3)
+            back = min(excess - front, trail - 3)
+            front = min(excess - back, lead - 3)
+            return line[front : len(line) - back]
+    return line
 
 
 def shortened_log(log: str) -> str:

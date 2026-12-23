@@ -6,8 +6,7 @@
 
 - **Breaking for scripts, piped `exec` and `run`:** `--display raw|highlights|summary|auto`
   sets what they print. The default, `auto`, is `raw` on a terminal. Through a
-  pipe it prints the whole log when it is at most 4,000 bytes (after long runs
-  of `=`, `_`, `-` or space are shortened), else the highlights: counts, each
+  pipe it prints the whole log when it is at most 4,000 bytes (after rule lines and the spaces before `[ NN%]` are shortened), else the highlights: counts, each
   failure with its detail lines, the tool's own last line and a line that names
   `blq output REF`. The last line is always the status line with the ref, once.
   There is no `RUN ref=...` line before a short run; a run that is still going

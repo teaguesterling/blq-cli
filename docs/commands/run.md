@@ -163,9 +163,10 @@ the command's log holds both.
 | `auto` (default) | On a terminal: `raw`. Through a pipe: the whole log when it is at most 4,000 bytes, else `highlights`. |
 
 The status line, `FAIL exit=2 errors=23 warnings=0 ref=build:1`, is the last
-line, once. `auto` and `highlights` set `COLUMNS=200` for the parser and shorten
-only long runs of `=`, `_`, `-` or space in what they print; the stored log is
-unchanged. The mode comes from the flag, then `BLQ_DISPLAY`, then `run.display` in the
+line, once. `auto` and `highlights` set `COLUMNS=200` for the parser. In what they print,
+they shorten only a rule line (it starts and ends with `=`, `_` or `-`, as a
+pytest header does) and the spaces before a trailing `[ NN%]`; no other line
+changes. The stored log is unchanged. The mode comes from the flag, then `BLQ_DISPLAY`, then `run.display` in the
 user config, then `auto`. `BLQ_DISPLAY_BYTES` changes the 4,000-byte limit. A
 wrong value is named on stderr and skipped; the command still runs. `--raw` and
 `--summary` that disagree with `--display` exit 2. The exit code is the
