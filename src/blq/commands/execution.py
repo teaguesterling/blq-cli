@@ -47,7 +47,7 @@ from blq.commands.core import (
     parse_log_content,
     write_run_parquet,
 )
-from blq.ext import CommandSpec, Executor, capture_env
+from blq.ext import CommandSpec, Executor, capture_env, echo, read_chunks
 from blq.ext.discovery import load_extensions, order_extensions
 from blq.ext.local_executor import LocalExecutor
 from blq.ext.pipeline import run_pipeline
@@ -852,7 +852,7 @@ def _execute_command(
         logger.debug(f"Timeout: {timeout}s")
 
     # Track subprocess for signal handling
-    process: subprocess.Popen[str] | None = None
+    process: subprocess.Popen[bytes] | None = None
 
     def _cleanup_subprocess(signum: int, frame: FrameType | None) -> None:
         """Signal handler that terminates subprocess before exiting."""
@@ -883,7 +883,6 @@ def _execute_command(
             shell=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
             start_new_session=True,
             env=capture_env(columns=columns),
         )
@@ -894,22 +893,21 @@ def _execute_command(
 
         if timeout is None:
             # No timeout - simple synchronous read
-            for line in process.stdout:
+            for raw, line in read_chunks(process.stdout):
                 if not quiet:
-                    sys.stdout.write(line)
-                    sys.stdout.flush()
+                    echo(raw, line, not columns)
                 output_lines.append(line)
             exit_code = process.wait()
         else:
             # Timeout enabled - use threading to read output while monitoring time
-            output_queue: queue.Queue[str | None] = queue.Queue()
+            output_queue: queue.Queue[tuple[bytes, str] | None] = queue.Queue()
 
             def read_output() -> None:
                 """Read output lines and put them in queue."""
                 try:
                     assert process.stdout is not None
-                    for line in process.stdout:
-                        output_queue.put(line)
+                    for item in read_chunks(process.stdout):
+                        output_queue.put(item)
                 finally:
                     output_queue.put(None)  # Signal done
 
@@ -928,9 +926,8 @@ def _execute_command(
                     if queue_line is None:  # Reader finished
                         break
                     if not quiet:
-                        sys.stdout.write(queue_line)
-                        sys.stdout.flush()
-                    output_lines.append(queue_line)
+                        echo(*queue_line, not columns)
+                    output_lines.append(queue_line[1])
                 except queue.Empty:
                     # Check if process has finished
                     if process.poll() is not None:
@@ -941,9 +938,8 @@ def _execute_command(
                                 if drain_line is None:
                                     break
                                 if not quiet:
-                                    sys.stdout.write(drain_line)
-                                    sys.stdout.flush()
-                                output_lines.append(drain_line)
+                                    echo(*drain_line, not columns)
+                                output_lines.append(drain_line[1])
                             except queue.Empty:
                                 break
                         break
@@ -965,7 +961,7 @@ def _execute_command(
                         timeout_line = output_queue.get_nowait()
                         if timeout_line is None:
                             break
-                        output_lines.append(timeout_line)
+                        output_lines.append(timeout_line[1])
                     except queue.Empty:
                         break
                 exit_code = -1  # Indicate timeout
@@ -1239,7 +1235,7 @@ def _run_no_capture(
     command = _route_no_capture(command, slurm)
 
     # Track subprocess for signal handling
-    process: subprocess.Popen[str] | None = None
+    process: subprocess.Popen[bytes] | None = None
 
     def _cleanup_subprocess(signum: int, frame: FrameType | None) -> None:
         """Signal handler that terminates subprocess before exiting."""
@@ -1268,16 +1264,14 @@ def _run_no_capture(
             shell=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
             start_new_session=True,
             env=capture_env(),
         )
 
         assert process.stdout is not None  # stdout=PIPE ensures this
-        for line in process.stdout:
+        for raw, line in read_chunks(process.stdout):
             if not quiet:
-                sys.stdout.write(line)
-                sys.stdout.flush()
+                echo(raw, line, False)
 
         exit_code = process.wait()
     finally:
