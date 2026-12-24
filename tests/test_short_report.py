@@ -159,13 +159,29 @@ def test_no_line_joins_the_raise_file_with_a_test_name(forty):
     assert "lib.py::" not in done.stdout
 
 
-def test_without_pytest_ids_the_test_name_stands_alone(forty):
-    # `-rN` removes the FAILED lines, so only the test name is known
-    done = blq(forty, "exec", "--name", "t", f"{PYTEST} -rN tests")
+def test_without_pytest_ids_the_test_name_stands_alone():
+    from blq.commands.core import EventSummary
+    from blq.short import _event_line, _test_ids
 
-    assert "test_case_0_0 (lib.py:5): ValueError" in done.stdout
-    assert "lib.py::" not in done.stdout
-    assert "tests/test_f0.py::test_case_0_0" not in done.stdout
+    event = EventSummary(
+        ref="t:1:1",
+        severity="error",
+        ref_file="lib.py",
+        ref_line=9,
+        ref_column=None,
+        message="ValueError: day is out of range for month",
+        test_name="test_billing_case_11",
+    )
+
+    assert _test_ids([event], ["no FAILED line here"]) == {}
+    assert _event_line(event) == (
+        "test_billing_case_11 (lib.py:9): ValueError: day is out of range for month"
+    )
+    ids = _test_ids([event], ["FAILED tests/test_billing.py::test_billing_case_11 - ValueError"])
+    assert _event_line(event, ids[0]) == (
+        "tests/test_billing.py::test_billing_case_11 (lib.py:9): "
+        "ValueError: day is out of range for month"
+    )
 
 
 def test_explicit_error_limit_still_holds(forty):
@@ -249,7 +265,7 @@ def test_compile_errors_keep_one_line_each_and_the_count_for_each_file(gcc):
 
     out = done.stdout.splitlines()
     assert out[-1] == "FAIL exit=2 errors=60 warnings=0 ref=make:1"
-    assert sum(1 for line in out if re.match(r"m\d+\.c:\d+:12: ", line)) == 60
+    assert sum(1 for line in out if re.match(r"m\d+\.c:\d+:12: '", line)) == 60
     assert all(f"m{f}.c: 5" in out for f in range(12))
     assert "more: blq errors" not in done.stdout
 
