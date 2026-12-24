@@ -130,29 +130,57 @@ _SECTION = re.compile(r"^_+ ERROR (?:at|during) (?:setup|teardown) of (.+?) _+$"
 _SECTION_END = re.compile(r"^(?:_{3,}|={3,}) ")
 
 
-def _setup_section(log_lines: Sequence[str], test_name: str) -> list[str]:
-    """The lines of pytest's `_ ERROR at setup of <test> _` section, or none."""
-    for index, line in enumerate(log_lines):
-        found = _SECTION.match(line.rstrip())
-        if not found or found.group(1).split("::")[-1].split(".")[-1] != test_name.split(".")[-1]:
-            continue
-        end = index + 1
-        while end < len(log_lines) and not _SECTION_END.match(log_lines[end]):
-            end += 1
-        return [row.rstrip() for row in log_lines[index:end]]
-    return []
+def _short_name(name: str) -> str:
+    return name.split("::")[-1].split(".")[-1]
 
 
-def _block(log_lines: Sequence[str], event: EventSummary) -> list[str]:
+def _is_setup_error(log_lines: Sequence[str], event: EventSummary) -> bool:
+    """True if the event's one summary line is an `ERROR ...` line (a setup error)."""
+    start, end = event.log_line_start, event.log_line_end
+    if not event.test_name or not start or not end:
+        return False
+    rows = [line.rstrip() for line in log_lines[max(start - 1, 0) : end]]
+    return all(row.startswith("ERROR ") or not row for row in rows)
+
+
+def _setup_section(
+    log_lines: Sequence[str], events: Sequence[EventSummary], event: EventSummary
+) -> list[str]:
+    """The lines of pytest's `_ ERROR at setup of <test> _` section for this event, or none.
+
+    The header has no file, so a test name can match sections of several tests. The n-th setup
+    error with a name gets the n-th section with that name. If the counts differ, no section
+    is shown: it could be another test's.
+    """
+    name = _short_name(event.test_name or "")
+    same = [e for e in events if e.test_name and _short_name(e.test_name) == name]
+    same = [e for e in same if _is_setup_error(log_lines, e)]
+    starts = [
+        index
+        for index, line in enumerate(log_lines)
+        if (found := _SECTION.match(line.rstrip())) and _short_name(found.group(1)) == name
+    ]
+    if len(starts) != len(same):
+        return []
+    index = starts[next(n for n, e in enumerate(same) if e is event)]
+    end = index + 1
+    while end < len(log_lines) and not _SECTION_END.match(log_lines[end]):
+        end += 1
+    return [row.rstrip() for row in log_lines[index:end]]
+
+
+def _block(
+    log_lines: Sequence[str], events: Sequence[EventSummary], event: EventSummary
+) -> list[str]:
     """The log lines of one failure, as the tool printed them (padding rows shortened)."""
     start, end = event.log_line_start, event.log_line_end
     if not start or not end:
         return []
     rows = [line.rstrip() for line in log_lines[max(start - 1, 0) : end]]
-    if event.test_name and all(row.startswith("ERROR ") or not row for row in rows):
+    if _is_setup_error(log_lines, event):
         # A setup error: the parser gives the one summary line; the failure is in the
         # pytest section `ERROR at setup of <test>` (conftest source, fixture values)
-        rows = _setup_section(log_lines, event.test_name) or rows
+        rows = _setup_section(log_lines, events, event) or rows
     while rows and not rows[-1]:
         rows.pop()
     return [
@@ -286,7 +314,7 @@ def _blocks(
     shown = 0
     for members in groups.values():
         first = events[members[0]]
-        rows = _block(log_lines, first)
+        rows = _block(log_lines, events, first)
         if not rows:
             continue
         count = len(members)

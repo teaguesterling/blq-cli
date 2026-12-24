@@ -439,6 +439,39 @@ def test_a_fixture_setup_error_gets_the_block_of_its_setup_section(tmp_path):
     assert "--- 30 failures with this cause, first: tests/test_setup.py::test_0" in done.stdout
 
 
+def test_setup_section_of_a_test_name_in_two_files_is_the_right_one(tmp_path):
+    """pytest's header `ERROR at setup of <name>` has no file. Two files with a test of one
+    name must each get their own section (the n-th event, the n-th section), never the other's."""
+    path = make_project(tmp_path, "samename")
+    fixtures = (
+        "import pytest\n\n\n"
+        "@pytest.fixture\ndef fa():\n    cfg = {'which': 'A'}\n"
+        "    raise RuntimeError('A broke')\n\n\n"
+        "@pytest.fixture\ndef fb():\n    cfg = {'which': 'B'}\n"
+        "    raise ValueError('B broke')\n\n\n"
+        + "".join(
+            f"@pytest.fixture\ndef fix_{n}():\n    cfg = {{'k': {n}}}\n"
+            f"    raise KeyError('other {n}')\n\n\n"
+            for n in range(25)
+        )
+    )
+    (path / "conftest.py").write_text("import sys\nsys.path.insert(0, '.')\n" + fixtures)
+    (path / "tests" / "test_a.py").write_text("def test_same(fa):\n    pass\n")
+    (path / "tests" / "test_b.py").write_text("def test_same(fb):\n    pass\n")
+    (path / "tests" / "test_many.py").write_text(
+        "".join(f"def test_{n}(fix_{n}):\n    pass\n\n\n" for n in range(25))
+    )
+
+    done = blq(path, "exec", "--name", "t", f"{PYTEST} tests", env={"BLQ_DISPLAY_BYTES": "100"})
+
+    head = "--- 1 failure with this cause, first: tests/test_b.py::test_same"
+    assert head in done.stdout, done.stdout
+    block = done.stdout.split(head, 1)[1].split("\n--- ", 1)[0]
+    assert "cfg = {'which': 'B'}" in block, block
+    assert "ValueError: B broke" in block, block
+    assert "'which': 'A'" not in block and "A broke" not in block, block
+
+
 # ── 7: the other modes are unchanged ─────────────────────────────────
 
 
