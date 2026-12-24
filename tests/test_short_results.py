@@ -8,6 +8,7 @@ import json
 import os
 import pathlib
 import pty
+import re
 import subprocess
 import sys
 
@@ -64,13 +65,22 @@ def test_piped_exec_prints_a_report(project, env):
     assert done.returncode == 2
     assert out.pop() == "FAIL exit=2 errors=23 warnings=0 ref=make:1"  # the ref is the last line
     assert out[0:3] == ["alpha.c: 9", "beta.c: 8", "gamma.c: 6"]
-    listed = out[: out.index("+3 more: blq errors make:1 -n 23")]  # the log tail follows
-    assert sum(1 for line in listed if line.startswith(("alpha.c:", "beta.c:", "gamma.c:"))) == 23
+    # all 23 errors have a line: the byte limit, not a count of 20, cuts a report
+    listed = [line for line in out if re.match(r"(alpha|beta|gamma)\.c:\d+:5: '", line)]
+    assert len(listed) == 23
     assert "alpha.c:3:5: 'thing' undeclared (first use in this function)" in out
     assert "23x 'thing' undeclared (first use in this function)" in out
-    assert "+3 more: blq errors make:1 -n 23" in out
+    assert "more: blq errors" not in done.stdout
     assert "gcc -Wall" not in "\n".join(listed)  # only the log tail may hold such lines
     assert len(done.stdout.encode()) <= len((project / "build.log").read_bytes()) / 2
+
+
+def test_explicit_error_limit_still_caps_the_report(project):
+    done = exec_build(project, "--error-limit", "20")
+
+    out = done.stdout.splitlines()
+    assert sum(1 for line in out if re.match(r"(alpha|beta|gamma)\.c:\d+:5: '", line)) == 20
+    assert "+3 more: blq errors make:1 -n 23" in out
 
 
 def test_piped_run_prints_the_same_report(project):
@@ -236,7 +246,7 @@ def test_listing_is_cut_at_16000_bytes_at_a_row(project, verb):
         "python3 -c 'for i in range(400): print(f\"a.c:{i+1}:1: error: bad thing {i}\")'",
     )
 
-    done = blq(project, *verb, "--json")
+    done = blq(project, *verb, "--json", "--max-bytes", "16000")
 
     assert len(done.stdout.encode()) <= 16000
     rows = json.loads(done.stdout)
@@ -260,8 +270,23 @@ def test_failed_test_is_named_by_an_id_that_can_be_run(project):
     done = blq(project, "exec", "--name", "t", "--display", "highlights", cmd)
 
     assert any(
-        line.startswith("test_thing.py::test_broken: ") for line in done.stdout.splitlines()
+        line.startswith("test_thing.py::test_broken - ") for line in done.stdout.splitlines()
     ), done.stdout
+    again = subprocess.run(  # the printed id runs that test
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "test_thing.py::test_broken",
+        ],
+        cwd=project,
+        capture_output=True,
+        text=True,
+    )
+    assert "1 failed" in again.stdout, again.stdout
 
 
 def test_output_that_finds_nothing_names_the_next_command(project):
@@ -420,7 +445,7 @@ def test_cut_note_of_a_listing_names_max_bytes(project):
         "python3 -c 'for i in range(400): print(f\"a.c:{i+1}:1: error: bad thing {i}\")'",
     )
 
-    done = blq(project, "errors", "-n", "500", "--json")
+    done = blq(project, "errors", "-n", "500", "--json", "--max-bytes", "16000")
 
     assert "--max-bytes" in done.stderr
 

@@ -330,6 +330,12 @@ def _print_run_summary(
 ANNOUNCE_SECONDS = 2.0
 
 
+def _error_limit(args: argparse.Namespace) -> int:
+    """The `--error-limit` of a run that does not print a report: 20 unless it is set."""
+    limit = getattr(args, "error_limit", None)
+    return 20 if limit is None else limit
+
+
 def _announce_run(ref: str) -> None:
     sys.stdout.write(f"RUN ref={ref} log: blq output {ref}\n")
     sys.stdout.flush()
@@ -1600,7 +1606,7 @@ def cmd_run(args: argparse.Namespace) -> None:
             announce=report,
             columns=columns,
             keep_raw=True if keep_raw else None,
-            error_limit=sys.maxsize if report else args.error_limit,
+            error_limit=sys.maxsize if report else _error_limit(args),
             capture_env_vars=capture_env_vars,
             timeout=timeout,
             extension_data=ext_data,
@@ -1849,7 +1855,7 @@ def cmd_exec(args: argparse.Namespace) -> None:
         announce=report,
         columns=columns,
         keep_raw=True if keep_raw else None,
-        error_limit=sys.maxsize if report else args.error_limit,
+        error_limit=sys.maxsize if report else _error_limit(args),
         timeout=timeout,
     )
 
