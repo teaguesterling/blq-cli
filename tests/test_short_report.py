@@ -309,12 +309,20 @@ def test_errors_table_keeps_the_code_column_when_a_row_has_a_code(gcc):
 def test_json_all_fields_drops_the_wide_columns_before_it_drops_a_row(forty):
     run_tests(forty)
 
-    done = blq(forty, "errors", "t:1", "--json", "--all-fields", "-n", "40", "--max-bytes", "60000")
+    # The budget comes from the rows, so the test does not depend on the length of the paths
+    # that each row carries: one byte under the full size forces the wide columns out.
+    full = blq(forty, "errors", "t:1", "--json", "--all-fields", "-n", "40", "--max-bytes", "0")
+    assert "environment" in json.loads(full.stdout)[0]
+    budget = len(full.stdout.encode()) - 1
+
+    done = blq(
+        forty, "errors", "t:1", "--json", "--all-fields", "-n", "40", "--max-bytes", str(budget)
+    )
 
     rows = json.loads(done.stdout)
     assert len(rows) == 40
     assert done.returncode == 0
-    assert len(done.stdout.encode()) <= 60_000
+    assert len(done.stdout.encode()) <= budget
     assert "environment" not in rows[0] and "log_content" not in rows[0]
     assert "test_name" in rows[0]  # the narrow columns stay
 
