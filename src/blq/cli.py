@@ -1463,7 +1463,7 @@ def main() -> None:
 
     args = parser.parse_args()
 
-    if not args.command:
+    if not args.command and getattr(args, "func", None) is not cmd_run:
         parser.print_help()
         sys.exit(1)
 

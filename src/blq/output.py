@@ -157,9 +157,18 @@ STATUS_COLUMNS = [
     Column("age", "Age", min_width=4, max_width=8, priority=1, format_fn=format_age),
 ]
 
+COMMAND_COLUMN_WIDTH = 60  # the Command column of `blq commands`
+
+
+def one_line(text: str, width: int) -> str:
+    """One printable line, at most `width` characters; controls become spaces."""
+    text = "".join(" " if ch.isspace() or not ch.isprintable() else ch for ch in text)
+    return text if len(text) <= width else text[: width - 1] + "…"
+
+
 COMMANDS_COLUMNS = [
     Column("name", "Name", min_width=6, max_width=20, priority=0),
-    Column("cmd", "Command", min_width=20, max_width=60, priority=0),
+    Column("cmd", "Command", min_width=20, max_width=COMMAND_COLUMN_WIDTH, priority=0),
     Column("description", "Description", min_width=10, max_width=40, priority=1),
     Column("timeout", "Timeout", min_width=4, max_width=8, align="right", priority=2),
 ]
@@ -453,6 +462,11 @@ def format_markdown(
 # Convenience functions for specific data types
 
 
+def _is_missing(value: Any) -> bool:
+    """True for None, float NaN and pandas NaT (the values that differ from themselves)."""
+    return value is None or (not isinstance(value, (str, bytes)) and value != value)
+
+
 def format_history(
     data: Sequence[dict[str, Any]],
     output_format: str = "table",
@@ -465,6 +479,8 @@ def format_history(
     # Preprocess: add run_ref, counts, relative time, and combined git_ref
     processed = []
     for row in data:
+        # A missing value can arrive as pandas NaN/NaT: treat it as None.
+        row = {k: (None if _is_missing(v) else v) for k, v in row.items()}
         new_row = dict(row)
         # Create run_ref from tag:run_id or just run_id
         tag = row.get("tag") or row.get("source_name") or ""

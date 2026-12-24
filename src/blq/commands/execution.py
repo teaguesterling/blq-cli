@@ -56,6 +56,7 @@ from blq.ext.pipeline import run_pipeline
 from blq.ext.slurm_executor import SlurmExecutor, memory_capped, srun_command
 from blq.ext.slurm_policy import decide_route, load_policy
 from blq.locks import LockHeldError, acquire_lock, release_lock
+from blq.output import COMMAND_COLUMN_WIDTH, one_line
 from blq.short import DISPLAY_MODES, resolve_display, run_report
 
 # Logger for lq status messages
@@ -1387,17 +1388,60 @@ def _config_for_run() -> BlqConfig:
     return BlqConfig.ensure()
 
 
-def _exit_not_registered(command: list[str], registered: list[str]) -> NoReturn:
-    """Command not found: error out with suggestions."""
-    similar = _find_similar_commands(command[0], registered)
+_LIST_MAX = 10
+
+
+def _print_registered(registered: dict[str, Any]) -> None:
+    """Print registered commands (name and command), at most _LIST_MAX lines."""
+    items = list(registered.items())
+    print("Registered commands:", file=sys.stderr)
+    for name, cmd in items[:_LIST_MAX]:
+        print(f"  {name}  {one_line(cmd.cmd, COMMAND_COLUMN_WIDTH)}", file=sys.stderr)
+    if len(items) > _LIST_MAX:
+        print(f"  ... and {len(items) - _LIST_MAX} more (blq commands)", file=sys.stderr)
+
+
+def _register_hint(command: list[str]) -> str:
+    """The line that registers and runs `command`; only a form that works as printed.
+
+    A bare name (`blq run test`) was most likely meant as a registered name, and
+    `blq run -R test` would run the program `test` with no arguments, so it gets
+    the placeholder form. A name with arguments is a real command line.
+    """
+    import shutil
+
+    if len(command) > 1 and shutil.which(command[0]):
+        return f"blq run -R {shlex.join(command)}  # Register and run"
+    return "blq run -R <program> [args]  # Register and run; the first word must be a program"
+
+
+def _exit_not_registered(command: list[str], registered: dict[str, Any]) -> NoReturn:
+    """Command not found: error out with the registered commands and suggestions."""
+    similar = _find_similar_commands(command[0], list(registered))
     print(f"Error: '{command[0]}' is not a registered command.", file=sys.stderr)
     if similar:
         print(f"Did you mean: {', '.join(similar)}?", file=sys.stderr)
     print("", file=sys.stderr)
+    if registered:
+        _print_registered(registered)
+    else:
+        print("Nothing is registered here.", file=sys.stderr)
+    print("", file=sys.stderr)
     print("Options:", file=sys.stderr)
-    print(f"  blq run -R {' '.join(command)}  # Register and run", file=sys.stderr)
-    print(f"  blq exec {' '.join(command)}    # Run without registering", file=sys.stderr)
-    print("  blq commands                         # List registered commands", file=sys.stderr)
+    print(f"  {_register_hint(command)}", file=sys.stderr)
+    print(f"  blq exec {shlex.join(command)}  # Run without registering", file=sys.stderr)
+    print("  blq commands  # List registered commands", file=sys.stderr)
+    sys.exit(1)
+
+
+def _exit_no_name(registered: dict[str, Any]) -> NoReturn:
+    """`blq run` with no name: list what can be run, with one usage line."""
+    if registered:
+        _print_registered(registered)
+    else:
+        print("Nothing is registered here.", file=sys.stderr)
+        print("Register and run: blq run -R <program> [args]", file=sys.stderr)
+    print("Usage: blq run NAME [ARGS...]   (blq run -h for options)", file=sys.stderr)
     sys.exit(1)
 
 
@@ -1423,9 +1467,11 @@ def cmd_run(args: argparse.Namespace) -> None:
     # that registers and runs a command may make the workspace: without one no
     # name is registered, so every other call runs nothing.
     config = BlqConfig.find()
+    if not args.command:
+        _exit_no_name(config.commands if config is not None else {})
     if config is None:
         if not getattr(args, "register", False) or getattr(args, "dry_run", False):
-            _exit_not_registered(args.command, [])
+            _exit_not_registered(args.command, {})
         config = _config_for_run()
 
     # Check if first argument is a registered command name
@@ -1485,7 +1531,7 @@ def cmd_run(args: argparse.Namespace) -> None:
         source_name = cmd_name
         format_hint = args.format
     else:
-        _exit_not_registered(args.command, list(registered_commands.keys()))
+        _exit_not_registered(args.command, registered_commands)
 
     # Runtime flag overrides command config
     if args.capture is not None:
