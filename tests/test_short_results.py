@@ -246,7 +246,7 @@ def test_listing_is_cut_at_16000_bytes_at_a_row(project, verb):
         "python3 -c 'for i in range(400): print(f\"a.c:{i+1}:1: error: bad thing {i}\")'",
     )
 
-    done = blq(project, *verb, "--json")
+    done = blq(project, *verb, "--json", "--max-bytes", "16000")
 
     assert len(done.stdout.encode()) <= 16000
     rows = json.loads(done.stdout)
@@ -430,7 +430,7 @@ def test_cut_note_of_a_listing_names_max_bytes(project):
         "python3 -c 'for i in range(400): print(f\"a.c:{i+1}:1: error: bad thing {i}\")'",
     )
 
-    done = blq(project, "errors", "-n", "500", "--json")
+    done = blq(project, "errors", "-n", "500", "--json", "--max-bytes", "16000")
 
     assert "--max-bytes" in done.stderr
 
