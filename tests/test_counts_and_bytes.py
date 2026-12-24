@@ -95,19 +95,10 @@ def test_the_tool_in_a_longer_command_is_still_found(project, command):
 
 
 @pytest.mark.parametrize("command", ["make test F=test_msg.py", "sh ci.sh test_plain.py"])
-def test_a_wrapper_is_never_worse_than_parsing_without_a_hint(project, command):
-    # `make` and `sh` hide the tool. The count must be the one the log gets with no hint.
-    plain = subprocess.run(
-        command,
-        shell=True,
-        cwd=project,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
-    today = sum(1 for e in parse_log_content(plain.stdout, "auto") if e["severity"] == "error")
-
-    assert counts(blq(project, "exec", "--name", "t", command))[0] == today
+def test_a_wrapper_counts_each_pytest_failure_once(project, command):
+    # `make` and `sh` hide the tool; the log has the mark (#73). Parsing it with no hint gave
+    # 120 for an assert with a message and 0 for a plain assert.
+    assert counts(blq(project, "exec", "--name", "t", command))[0] == FAILURES
 
 
 def test_a_hint_that_finds_nothing_falls_back_to_auto(project):
@@ -286,7 +277,7 @@ def two_tools(project):
         "(ruff check --select F r.py; {py} test_f.py)",
     ],
 )
-def test_a_command_with_two_tools_gets_the_events_main_gets(two_tools, command):
+def test_a_command_with_two_tools_keeps_both_and_counts_pytest_once(two_tools, command):
     command = command.format(py=PYTEST)
     plain = subprocess.run(
         command,
@@ -296,11 +287,18 @@ def test_a_command_with_two_tools_gets_the_events_main_gets(two_tools, command):
         stderr=subprocess.STDOUT,
         text=True,
     ).stdout
-    events = parse_log_content(plain, "auto")
+    others = [
+        (e["ref_file"], e["message"])
+        for e in parse_log_content(plain, "auto")
+        if e["severity"] == "error" and e["tool_name"] != "pytest"
+    ]
     done = blq(two_tools, "exec", "--name", "t", "--json", "--error-limit", "500", command)
 
-    shown = {(e["ref_file"], e["message"]) for e in json.loads(done.stdout)["errors"]}
-    assert shown == {(e["ref_file"], e["message"]) for e in events if e["severity"] == "error"}
+    shown = [(e["ref_file"], e["message"]) for e in json.loads(done.stdout)["errors"]]
+    ran = 0 if "&&" in command else 3  # ruff fails first, so `&&` never runs pytest
+    assert [ref for ref, _ in shown].count("test_f.py") == ran  # a list: a double count fails
+    for event in others:  # no event of the other tool that was found before is lost
+        assert event in shown
 
 
 @pytest.mark.parametrize(

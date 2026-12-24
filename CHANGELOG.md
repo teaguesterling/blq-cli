@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed — failure counts when the command hides the tool
+
+- `blq exec make test`, `sh ci.sh` and a command with two tools now count each pytest failure once: on `auto`, a log that holds `short test summary info` is read as pytest, and the rest of the log as before (#73).
+
 ### Changed — faster start
 
 - `blq exec`, `blq run` and `blq --version` no longer import pandas; it loads only when a command uses data frames.
