@@ -8,6 +8,7 @@ import json
 import os
 import pathlib
 import pty
+import re
 import subprocess
 import sys
 
@@ -64,13 +65,21 @@ def test_piped_exec_prints_a_report(project, env):
     assert done.returncode == 2
     assert out.pop() == "FAIL exit=2 errors=23 warnings=0 ref=make:1"  # the ref is the last line
     assert out[0:3] == ["alpha.c: 9", "beta.c: 8", "gamma.c: 6"]
-    listed = out[: out.index("+3 more: blq errors make:1 -n 23")]  # the log tail follows
-    assert sum(1 for line in listed if line.startswith(("alpha.c:", "beta.c:", "gamma.c:"))) == 23
+    listed = out  # all 23 errors have a line: the byte limit, not a count of 20, cuts a report
+    assert sum(1 for line in listed if re.match(r"(alpha|beta|gamma)\.c:\d+:5: '", line)) == 23
     assert "alpha.c:3:5: 'thing' undeclared (first use in this function)" in out
     assert "23x 'thing' undeclared (first use in this function)" in out
-    assert "+3 more: blq errors make:1 -n 23" in out
+    assert "more: blq errors" not in done.stdout
     assert "gcc -Wall" not in "\n".join(listed)  # only the log tail may hold such lines
     assert len(done.stdout.encode()) <= len((project / "build.log").read_bytes()) / 2
+
+
+def test_explicit_error_limit_still_caps_the_report(project):
+    done = exec_build(project, "--error-limit", "20")
+
+    out = done.stdout.splitlines()
+    assert sum(1 for line in out if re.match(r"(alpha|beta|gamma)\.c:\d+:5: '", line)) == 20
+    assert "+3 more: blq errors make:1 -n 23" in out
 
 
 def test_piped_run_prints_the_same_report(project):
