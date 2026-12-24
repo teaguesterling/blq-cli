@@ -890,6 +890,8 @@ def cmd_last(args: argparse.Namespace) -> None:
 WIDE_COLUMNS = ("environment", "log_content", "metadata")
 #: Exit code of a `--json` listing that had to leave rows out.
 JSON_CUT_EXIT = 3
+#: Rows `blq events`, `errors` and `warnings` show without `-n` (not with `--json`).
+DEFAULT_EVENT_LIMIT = {"events": 20, "errors": 10, "warnings": 10}
 
 
 def _size_of(text: str) -> int:
@@ -916,10 +918,17 @@ def _print_events(
         lines = format_errors(rows, output_format).splitlines()
         return "".join(f"{line.rstrip()}\n" for line in lines)
 
-    max_bytes = getattr(args, "max_bytes", LISTING_BYTES)
-    if output_format == "json" and max_bytes and _size_of(render(data)) >= max_bytes:
-        # The wide columns go before any row does
-        data = [{k: v for k, v in row.items() if k not in WIDE_COLUMNS} for row in data]
+    max_bytes = getattr(args, "max_bytes", None)
+    if output_format == "json":
+        # The default budget only drops the wide columns; a row goes only when the caller
+        # gave `-n` or `--max-bytes`
+        budget = LISTING_BYTES if max_bytes is None else max_bytes
+        if budget and _size_of(render(data)) >= budget:
+            data = [{k: v for k, v in row.items() if k not in WIDE_COLUMNS} for row in data]
+        if max_bytes is None:
+            max_bytes = 0
+    elif max_bytes is None:
+        max_bytes = LISTING_BYTES
     text, shown = fit_rows(render, data, max_bytes)
     sys.stdout.write(text)
     note = ""
@@ -1004,19 +1013,27 @@ def cmd_events(args: argparse.Namespace) -> None:
         where = " AND ".join(conditions) if conditions else "1=1"
 
         # Always get full columns for formatting, select happens in formatter
-        limit = get_default_limit(args)
+        # `--json` has no default row limit: only an explicit `-n` cuts rows
+        explicit = getattr(args, "limit", None)
+        if explicit is not None:
+            limit: int | None = int(explicit)
+        elif getattr(args, "json", False):
+            limit = None
+        else:
+            limit = DEFAULT_EVENT_LIMIT.get(getattr(args, "verb", "events"), 20)
+        limit_sql = f"LIMIT {limit}" if limit is not None else ""
         result = store.sql(f"""
             SELECT * FROM blq_load_events()
             WHERE {where}
             ORDER BY run_serial DESC, event_id
-            LIMIT {limit}
+            {limit_sql}
         """).df()
 
         data = result.to_dict(orient="records")
         if not getattr(args, "all_fields", False):
             data = [short_event(row) for row in data]
         total = len(data)
-        if len(data) >= limit:
+        if limit is not None and len(data) >= limit:
             count = store.sql(f"SELECT COUNT(*) FROM blq_load_events() WHERE {where}").fetchone()
             total = count[0] if count else total
         _print_events(args, data, total, source, get_output_format(args))

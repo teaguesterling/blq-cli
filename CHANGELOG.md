@@ -41,7 +41,7 @@
   needs every row and every field passes `--max-bytes 0`, plus `-s '*'` for
   `query` or `--all-fields` for `events`, `errors` and `warnings`
   (`-n N` sets the row count of the last three).
-- The piped report lists every failure on one line, up to 12,000 bytes in all, with the pytest id and the raise location (`tests/t.py::test_a (lib.py:9): ValueError: ...`), then one whole failure block for each different cause. `--error-limit` has no default count there (an explicit one still caps the lines). `blq errors` shows a test-name column and no empty column. **Breaking for scripts:** `errors`, `events` and `warnings` with `--json` drop `environment`, `log_content` and `metadata` before they drop a row, and exit 3 when rows are still left out.
+- The piped report lists every failure on one line, up to 12,000 bytes in all, with the pytest id and the raise location (`tests/t.py::test_a (lib.py:9): ValueError: ...`), then one whole failure block for each different cause. `--error-limit` has no default count there (an explicit one still caps the lines). `blq errors` shows a test-name column and no empty column. **Breaking for scripts:** `errors`, `events` and `warnings` with `--json` have no default row limit and no default byte cut of rows: a default call gives every row (only `environment`, `log_content` and `metadata` may go over 16,000 bytes). Rows are left out only with `-n` or `--max-bytes`; then stderr names the count and the exit code is 3.
 - Every captured run keeps its log for `blq output`. The stored logs of all runs
   are limited to 200 MB by default, oldest first; runs and events stay and
   `blq output` says that the log is gone. Set `storage.max_log_mb` in the user

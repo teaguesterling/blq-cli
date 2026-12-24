@@ -327,10 +327,34 @@ def test_json_all_fields_drops_the_wide_columns_before_it_drops_a_row(forty):
     assert "test_name" in rows[0]  # the narrow columns stay
 
 
-def test_json_that_still_needs_a_cut_says_so_in_the_exit_code_and_on_stderr(many):
+def test_json_default_call_drops_no_row_and_exits_0(forty):
+    """No default row limit and no default byte cut: the cut needs `-n` or `--max-bytes`."""
+    run_tests(forty)
+
+    done = blq(forty, "errors", "t:1", "--json", "--all-fields")
+
+    rows = json.loads(done.stdout)
+    assert len(rows) == 40
+    assert done.returncode == 0
+    assert done.stderr == ""
+    assert "environment" not in rows[0]  # the default budget may drop the wide columns
+    assert "test_name" in rows[0]
+
+
+def test_json_with_an_explicit_n_that_cuts_says_so(forty):
+    run_tests(forty)
+
+    done = blq(forty, "errors", "t:1", "--json", "-n", "5")
+
+    assert len(json.loads(done.stdout)) == 5
+    assert done.returncode == 3
+    assert "35 rows left out" in done.stderr
+
+
+def test_json_with_an_explicit_max_bytes_that_cuts_says_so_in_the_exit_code_and_on_stderr(many):
     run_tests(many)
 
-    done = blq(many, "errors", "t:1", "--json", "--all-fields", "-n", "600")
+    done = blq(many, "errors", "t:1", "--json", "--all-fields", "-n", "600", "--max-bytes", "20000")
 
     rows = json.loads(done.stdout)  # valid JSON always
     assert 0 < len(rows) < 600

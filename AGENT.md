@@ -58,6 +58,8 @@ src/utils.cpp:15:1: missing semicolon
 blq errors --json --limit 5
 ```
 
+`--json` has no default row limit. With `--limit` or `--max-bytes`, rows left out are named on stderr and the exit code is 3.
+
 ## MCP Tools
 
 blq provides a built-in MCP server (`blq mcp serve`). Core tools:

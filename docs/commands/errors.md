@@ -179,6 +179,10 @@ blq context 1:3 -n 5
 blq errors --json | jq '.[] | select(.ref_file | contains("main"))'
 ```
 
+`--json` gives every row of the run. A row is left out only when you give `-n` or
+`--max-bytes`; then stderr says how many, and the exit code is 3 (the JSON stays valid).
+Over 16,000 bytes, the wide columns (`environment`, `log_content`, `metadata`) go first.
+
 ## For AI Agents
 
 When integrating with AI coding assistants:

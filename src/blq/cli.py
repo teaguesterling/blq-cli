@@ -583,7 +583,9 @@ def main() -> None:
         help="Filter by severity (error, warning, info, or comma-separated list)",
     )
     p_events.add_argument("--source", "-s", dest="source_flag", help="Filter by source")
-    p_events.add_argument("--limit", "-n", type=int, default=20, help="Max results")
+    p_events.add_argument(
+        "--limit", "-n", type=int, default=None, help="Max results (default: 20; none with --json)"
+    )
     p_events.add_argument("--json", "-j", action="store_true", help="Output as JSON")
     p_events.add_argument("--markdown", "-m", action="store_true", help="Output as Markdown")
     p_events.add_argument(
@@ -594,9 +596,9 @@ def main() -> None:
     p_events.add_argument(
         "--max-bytes",
         type=int,
-        default=16000,
+        default=None,
         metavar="N",
-        help="Cut the result at N bytes, 0 for no limit (default: 16000)",
+        help="Cut the result at N bytes, 0 for no limit (default 16000; --json: wide columns)",
     )
     p_events.add_argument(
         "--all-fields",
@@ -614,7 +616,9 @@ def main() -> None:
         help="Source name or run ref (e.g., 'build', 'test:+1')",
     )
     p_errors.add_argument("--source", "-s", dest="source_flag", help="Filter by source")
-    p_errors.add_argument("--limit", "-n", type=int, default=10, help="Max results")
+    p_errors.add_argument(
+        "--limit", "-n", type=int, default=None, help="Max results (default: 10; none with --json)"
+    )
     p_errors.add_argument("--compact", "-c", action="store_true", help="Compact format")
     p_errors.add_argument("--json", "-j", action="store_true", help="Output as JSON")
     p_errors.add_argument("--markdown", "-m", action="store_true", help="Output as Markdown")
@@ -626,9 +630,9 @@ def main() -> None:
     p_errors.add_argument(
         "--max-bytes",
         type=int,
-        default=16000,
+        default=None,
         metavar="N",
-        help="Cut the result at N bytes, 0 for no limit (default: 16000)",
+        help="Cut the result at N bytes, 0 for no limit (default 16000; --json: wide columns)",
     )
     p_errors.add_argument(
         "--all-fields",
@@ -646,7 +650,9 @@ def main() -> None:
         help="Source name or run ref (e.g., 'build', 'test:+1')",
     )
     p_warnings.add_argument("--source", "-s", dest="source_flag", help="Filter by source")
-    p_warnings.add_argument("--limit", "-n", type=int, default=10, help="Max results")
+    p_warnings.add_argument(
+        "--limit", "-n", type=int, default=None, help="Max results (default: 10; none with --json)"
+    )
     p_warnings.add_argument("--json", "-j", action="store_true", help="Output as JSON")
     p_warnings.add_argument("--markdown", "-m", action="store_true", help="Output as Markdown")
     p_warnings.add_argument(
@@ -657,9 +663,9 @@ def main() -> None:
     p_warnings.add_argument(
         "--max-bytes",
         type=int,
-        default=16000,
+        default=None,
         metavar="N",
-        help="Cut the result at N bytes, 0 for no limit (default: 16000)",
+        help="Cut the result at N bytes, 0 for no limit (default 16000; --json: wide columns)",
     )
     p_warnings.add_argument(
         "--all-fields",
