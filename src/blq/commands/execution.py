@@ -128,13 +128,14 @@ _DRIVER_FORMATS = {
 
 # Segments that only prepare or report; they run no tool whose output is parsed.
 _SETUP = {"cd", "export", "set", "source", ".", "mkdir", "echo", "true"}
+_SHELLS = {"sh", "bash", "dash", "zsh", "ksh", "eval"}  # they run more than one tool, hidden
 
 
 def _single_tool(command: str) -> str | None:
     """The one segment of `command` that runs a tool, or None if there are two or it is unclear.
 
     Segments split at `;`, `&&`, `||`, `&` and newlines outside quotes; a pipe stays inside its
-    segment. A subshell, `$(...)`, backticks and `sh -c` give None.
+    segment. A subshell, `$(...)`, backticks and any shell word (`sh`, `bash`, `eval`...) give None.
     """
     if "`" in command or "$(" in command:
         return None
@@ -148,7 +149,7 @@ def _single_tool(command: str) -> str | None:
     for tok in tokens:
         if "(" in tok or ")" in tok:
             return None
-        if tok in {";", "&&", "||", "&", "\n", ";;"} or set(tok) == {"\n"}:
+        if set(tok) <= set(";&|\n") and tok.replace("\n", "") not in ("|", "|&"):
             segments.append([])
         else:
             segments[-1].append(tok)
@@ -157,7 +158,7 @@ def _single_tool(command: str) -> str | None:
         for seg in segments
         if seg and seg[0] not in _SETUP and not all(re.fullmatch(r"\w+=.*", t) for t in seg)
     ]
-    if len(tools) != 1 or (tools[0][0] in ("sh", "bash", "zsh") and "-c" in tools[0]):
+    if len(tools) != 1 or any(os.path.basename(t) in _SHELLS for t in tools[0]):
         return None
     return shlex.join(tools[0])
 
