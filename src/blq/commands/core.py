@@ -32,6 +32,7 @@ from blq.config_format import (
 # Git integration - re-exported for backward compatibility
 from blq.ext.slurm_policy import MEM_FORMAT
 from blq.git import GitInfo, capture_git_info  # noqa: F401
+from blq.ownership import is_ours
 
 if TYPE_CHECKING:
     pass
@@ -843,7 +844,7 @@ class BlqConfig:
         below_repo = False  # passed the top level of a git repo
         for p in [start_dir, *list(start_dir.parents)]:
             bird_path = p / BIRD_DIR
-            if bird_path.exists() and bird_path.is_dir():
+            if bird_path.exists() and bird_path.is_dir() and is_ours(bird_path):
                 # A workspace that blq made by itself above a repo must not
                 # collect that repo's runs. One from `blq init` is meant.
                 if not (below_repo and _is_automatic(bird_path)):
@@ -851,7 +852,7 @@ class BlqConfig:
 
             # Auto-migrate from legacy .lq/ to .bird/
             legacy_path = p / LEGACY_DIR
-            if legacy_path.exists() and legacy_path.is_dir():
+            if legacy_path.exists() and legacy_path.is_dir() and is_ours(legacy_path):
                 if not migrate:
                     return cls.load(legacy_path)
                 try:
@@ -1576,10 +1577,10 @@ def get_lq_dir() -> Path | None:
     cwd = Path.cwd()
     for p in [cwd, *list(cwd.parents)]:
         bird_path = p / BIRD_DIR
-        if bird_path.exists():
+        if bird_path.exists() and is_ours(bird_path):
             return bird_path
         legacy_path = p / LEGACY_DIR
-        if legacy_path.exists():
+        if legacy_path.exists() and is_ours(legacy_path):
             return legacy_path
     return None
 

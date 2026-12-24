@@ -613,7 +613,7 @@ COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
 # Skip if no command or blq not available
 [[ -z "$COMMAND" ]] && exit 0
 command -v blq >/dev/null 2>&1 || exit 0
-[[ ! -d .bird ]] && exit 0
+[[ ! -d .bird || ! -O .bird ]] && exit 0
 
 # Record attempt
 RESULT=$(blq record-invocation attempt --command "$COMMAND" --json 2>/dev/null || true)
@@ -647,7 +647,7 @@ STDOUT=$(echo "$INPUT" | jq -r '.tool_result.stdout // empty')
 # Skip if no command or blq not available
 [[ -z "$COMMAND" ]] && exit 0
 command -v blq >/dev/null 2>&1 || exit 0
-[[ ! -d .bird ]] && exit 0
+[[ ! -d .bird || ! -O .bird ]] && exit 0
 
 # Look for pending attempt
 PENDING_DIR=".bird/hooks/pending"

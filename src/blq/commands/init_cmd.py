@@ -30,6 +30,7 @@ from blq.commands.core import (
     RegisteredCommand,
     detect_project_info,
 )
+from blq.ownership import is_ours, make_private_dir
 
 # Detection mode constants
 DETECT_NONE = "none"
@@ -731,7 +732,7 @@ def create_private_workspace(repo: Path) -> None:
     extension, and prints nothing (stdout carries the protocol).
     """
     lq_dir = repo / LQ_DIR
-    lq_dir.mkdir(exist_ok=True)
+    make_private_dir(lq_dir)
     # First, so that even a half-made workspace stays out of `git status`.
     (lq_dir / GITIGNORE_FILE).write_text(PRIVATE_GITIGNORE)
     (lq_dir / LOGS_DIR).mkdir(exist_ok=True)
@@ -1044,6 +1045,14 @@ def cmd_init(args: argparse.Namespace) -> None:
     else:
         add_gitignore = gitignore_arg
 
+    if lq_dir.exists() and not is_ours(lq_dir):
+        print(
+            f"Error: {lq_dir} belongs to another user; not using it. "
+            "Run blq as its owner, or change the owner of the folder.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
     if lq_dir.exists():
         if force_reinit:
             print(f"Reinitializing .bird at {lq_dir}")
@@ -1080,6 +1089,7 @@ def cmd_init(args: argparse.Namespace) -> None:
         return
 
     # Create directories
+    make_private_dir(lq_dir)
     (lq_dir / LOGS_DIR).mkdir(parents=True)
     (lq_dir / RAW_DIR).mkdir(parents=True)
 

@@ -45,11 +45,19 @@ def is_query_memory_limit(value: Any) -> bool:
     return bool(1000 <= size <= installed)
 
 
-def _checked(key: str, value: Any, valid: Any, default: Any) -> Any:
+def _checked(key: str, value: Any, valid: Any, default: Any, section: str = "mcp") -> Any:
     if valid(value):
         return value
-    logger.warning(f"ignored mcp.{key} = {value!r} in the user config; using {default}")
+    logger.warning(f"ignored {section}.{key} = {value!r} in the user config; using {default}")
     return default
+
+
+def _is_bool(value: Any) -> bool:
+    return isinstance(value, bool)
+
+
+def is_seconds(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 @dataclass
@@ -236,7 +244,9 @@ class UserConfig:
                 register_section = data.get("register", {})
                 if isinstance(register_section, dict):
                     if "auto_init" in register_section:
-                        auto_init = bool(register_section["auto_init"])
+                        auto_init = _checked(
+                            "auto_init", register_section["auto_init"], _is_bool, False, "register"
+                        )
 
                 # Parse [output] section
                 output_section = data.get("output", {})
@@ -260,11 +270,15 @@ class UserConfig:
                 mcp_section = data.get("mcp", {})
                 if isinstance(mcp_section, dict):
                     if "safe_mode" in mcp_section:
-                        mcp_safe_mode = bool(mcp_section["safe_mode"])
+                        mcp_safe_mode = _checked(
+                            "safe_mode", mcp_section["safe_mode"], _is_bool, True
+                        )
                     if "auto_init" in mcp_section:
-                        mcp_auto_init = bool(mcp_section["auto_init"])
+                        mcp_auto_init = _checked(
+                            "auto_init", mcp_section["auto_init"], _is_bool, False
+                        )
                     if "timeout" in mcp_section:
-                        mcp_timeout = int(mcp_section["timeout"])
+                        mcp_timeout = _checked("timeout", mcp_section["timeout"], is_seconds, 1800)
                     if "query_timeout" in mcp_section:
                         mcp_query_timeout = _checked(
                             "query_timeout",
