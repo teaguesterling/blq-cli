@@ -23,7 +23,7 @@ PYTEST = f"{sys.executable} -m pytest -q -p no:asyncio -p no:cacheprovider"
 HEAD = re.compile(r"^(OK|WARN|FAIL) exit=(\d+) errors=(\d+) warnings=(\d+) ref=(\S+)$", re.M)
 REPORT_BYTES = 12_000
 
-LIB = '''\
+LIB = """\
 import datetime
 
 
@@ -51,7 +51,7 @@ def idx(items, i):
 
 def attr(o):
     return o.name
-'''
+"""
 CAUSES = ["month_day(2, 31)", "need(None)", "conv('x')", "div(1, 0)", "idx([1], 5)", "attr(None)"]
 
 
