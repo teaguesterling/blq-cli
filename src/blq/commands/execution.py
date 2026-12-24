@@ -11,6 +11,8 @@ import logging
 import os
 import platform
 import queue
+import re
+import shlex
 import signal
 import socket
 import subprocess
@@ -39,6 +41,7 @@ from blq.commands.core import (
     capture_ci_info,
     capture_environment,
     capture_git_info,
+    detect_format_from_command,
     expand_command,
     find_executable,
     format_command_help,
@@ -46,7 +49,7 @@ from blq.commands.core import (
     parse_log_content,
     write_run_parquet,
 )
-from blq.ext import CommandSpec, Executor, capture_env
+from blq.ext import CommandSpec, Executor, capture_env, echo, read_chunks
 from blq.ext.discovery import load_extensions, order_extensions
 from blq.ext.local_executor import LocalExecutor
 from blq.ext.pipeline import run_pipeline
@@ -110,6 +113,72 @@ def _make_synthetic_exit_event(
         "log_line_start": None,
         "log_line_end": None,
     }
+
+
+# A build driver says nothing about the tool it runs: `make test` may run pytest.
+_DRIVER_FORMATS = {
+    "make_error",
+    "cmake_build",
+    "bazel_build",
+    "gradle_build",
+    "maven_build",
+    "msbuild",
+}
+
+
+# Segments that only prepare or report; they run no tool whose output is parsed.
+_SETUP = {"cd", "export", "set", "source", ".", "mkdir", "echo", "true"}
+_SHELLS = {"sh", "bash", "dash", "zsh", "ksh", "eval"}  # they run more than one tool, hidden
+
+
+def _single_tool(command: str) -> str | None:
+    """The one segment of `command` that runs a tool, or None if there are two or it is unclear.
+
+    Segments split at `;`, `&&`, `||`, `&` and newlines outside quotes; a pipe stays inside its
+    segment. A subshell, `$(...)`, backticks and any shell word (`sh`, `bash`, `eval`...) give None.
+    """
+    if "`" in command or "$(" in command:
+        return None
+    try:
+        lex = shlex.shlex(command, posix=True, punctuation_chars=";&|()<>\n")
+        lex.whitespace, lex.whitespace_split, lex.commenters = " \t\r", True, ""
+        tokens = list(lex)
+    except ValueError:
+        return None
+    segments: list[list[str]] = [[]]
+    for tok in tokens:
+        if "(" in tok or ")" in tok:
+            return None
+        if set(tok) <= set(";&|\n") and tok.replace("\n", "") not in ("|", "|&"):
+            segments.append([])
+        else:
+            segments[-1].append(tok)
+    tools = [
+        seg
+        for seg in segments
+        if seg and seg[0] not in _SETUP and not all(re.fullmatch(r"\w+=.*", t) for t in seg)
+    ]
+    if len(tools) != 1 or any(os.path.basename(t) in _SHELLS for t in tools[0]):
+        return None
+    return shlex.join(tools[0])
+
+
+def _parse_run(output: str, format_hint: str, command: str) -> tuple[list[dict[str, Any]], str]:
+    """Parse a run's log: the events, and the format hint that produced them.
+
+    On `auto`, the command's tool names the format (duck_hunt's own auto guess reads only the
+    first 8 KB, which misses the summary of a long pytest log), but only when the command runs
+    one tool. A format that finds no event, a build driver and a command that runs two tools
+    leave the log to `auto`, as before.
+    """
+    if format_hint == "auto":
+        tool = _single_tool(command)
+        guess = detect_format_from_command(tool) if tool else "auto"
+        if guess != "auto" and guess not in _DRIVER_FORMATS:
+            events = parse_log_content(output, guess)
+            if events:
+                return events, guess
+    return parse_log_content(output, format_hint), format_hint
 
 
 def _print_run_summary(
@@ -518,7 +587,7 @@ def _execute_with_live_output(
             cmd_spec.extension_data.setdefault("metrics", {}).update(exec_result.metrics)
 
         # Parse output for events (before opening DB connection)
-        events = parse_log_content(output, format_hint)
+        events, format_hint = _parse_run(output, format_hint, command)
 
         # Generate sandbox context event for failed sandboxed commands
         if cmd_spec.extension_data.get("sandbox") and exit_code != 0:
@@ -824,7 +893,7 @@ def _execute_command(
         logger.debug(f"Timeout: {timeout}s")
 
     # Track subprocess for signal handling
-    process: subprocess.Popen[str] | None = None
+    process: subprocess.Popen[bytes] | None = None
 
     def _cleanup_subprocess(signum: int, frame: FrameType | None) -> None:
         """Signal handler that terminates subprocess before exiting."""
@@ -855,7 +924,6 @@ def _execute_command(
             shell=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
             start_new_session=True,
             env=capture_env(columns=columns),
         )
@@ -866,22 +934,21 @@ def _execute_command(
 
         if timeout is None:
             # No timeout - simple synchronous read
-            for line in process.stdout:
+            for raw, line in read_chunks(process.stdout):
                 if not quiet:
-                    sys.stdout.write(line)
-                    sys.stdout.flush()
+                    echo(raw, line, not columns)
                 output_lines.append(line)
             exit_code = process.wait()
         else:
             # Timeout enabled - use threading to read output while monitoring time
-            output_queue: queue.Queue[str | None] = queue.Queue()
+            output_queue: queue.Queue[tuple[bytes, str] | None] = queue.Queue()
 
             def read_output() -> None:
                 """Read output lines and put them in queue."""
                 try:
                     assert process.stdout is not None
-                    for line in process.stdout:
-                        output_queue.put(line)
+                    for item in read_chunks(process.stdout):
+                        output_queue.put(item)
                 finally:
                     output_queue.put(None)  # Signal done
 
@@ -900,9 +967,8 @@ def _execute_command(
                     if queue_line is None:  # Reader finished
                         break
                     if not quiet:
-                        sys.stdout.write(queue_line)
-                        sys.stdout.flush()
-                    output_lines.append(queue_line)
+                        echo(*queue_line, not columns)
+                    output_lines.append(queue_line[1])
                 except queue.Empty:
                     # Check if process has finished
                     if process.poll() is not None:
@@ -913,9 +979,8 @@ def _execute_command(
                                 if drain_line is None:
                                     break
                                 if not quiet:
-                                    sys.stdout.write(drain_line)
-                                    sys.stdout.flush()
-                                output_lines.append(drain_line)
+                                    echo(*drain_line, not columns)
+                                output_lines.append(drain_line[1])
                             except queue.Empty:
                                 break
                         break
@@ -937,7 +1002,7 @@ def _execute_command(
                         timeout_line = output_queue.get_nowait()
                         if timeout_line is None:
                             break
-                        output_lines.append(timeout_line)
+                        output_lines.append(timeout_line[1])
                     except queue.Empty:
                         break
                 exit_code = -1  # Indicate timeout
@@ -961,6 +1026,7 @@ def _execute_command(
 
     completed_at = datetime.now()
     output = "".join(output_lines)
+    output_lines = output.splitlines(keepends=True)  # the reads are chunks, not lines
     duration_sec = (completed_at - started_at).total_seconds()
 
     # Save raw output if requested
@@ -970,7 +1036,7 @@ def _execute_command(
         raw_file.write_text(output)
 
     # Parse output
-    events = parse_log_content(output, format_hint)
+    events, format_hint = _parse_run(output, format_hint, command)
 
     # Build run metadata
     # tag is the logical command name (how user refers to it, e.g., "build", "test")
@@ -1211,7 +1277,7 @@ def _run_no_capture(
     command = _route_no_capture(command, slurm)
 
     # Track subprocess for signal handling
-    process: subprocess.Popen[str] | None = None
+    process: subprocess.Popen[bytes] | None = None
 
     def _cleanup_subprocess(signum: int, frame: FrameType | None) -> None:
         """Signal handler that terminates subprocess before exiting."""
@@ -1240,16 +1306,14 @@ def _run_no_capture(
             shell=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
             start_new_session=True,
             env=capture_env(),
         )
 
         assert process.stdout is not None  # stdout=PIPE ensures this
-        for line in process.stdout:
+        for raw, line in read_chunks(process.stdout):
             if not quiet:
-                sys.stdout.write(line)
-                sys.stdout.flush()
+                echo(raw, line, False)
 
         exit_code = process.wait()
     finally:

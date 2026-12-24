@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from types import FrameType
 
-from blq.ext import CommandSpec, ExecutionResult, capture_env
+from blq.ext import CommandSpec, ExecutionResult, capture_env, echo, read_chunks
 
 logger = logging.getLogger("blq-ext")
 
@@ -51,13 +51,14 @@ class LocalExecutor:
         exit_code = 0
         timed_out = False
         process_pid: int | None = None
-        process: subprocess.Popen[str] | None = None
+        process: subprocess.Popen[bytes] | None = None
         sig: int | None = None
+        passthrough = not self._columns  # raw display: the command's own bytes
 
         live_file = None
         if self._live_output_path:
             self._live_output_path.parent.mkdir(parents=True, exist_ok=True)
-            live_file = open(self._live_output_path, "w")  # noqa: SIM115
+            live_file = open(self._live_output_path, "w", encoding="utf-8")  # noqa: SIM115
 
         # Signal handler to clean up subprocess
         original_sigint = signal.getsignal(signal.SIGINT)
@@ -95,7 +96,6 @@ class LocalExecutor:
                 shell=True,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
-                text=True,
                 start_new_session=True,
                 cwd=str(spec.cwd),
                 env=run_env,
@@ -106,24 +106,23 @@ class LocalExecutor:
 
             if spec.timeout is None:
                 # Simple synchronous read
-                for line in process.stdout:
+                for raw, line in read_chunks(process.stdout):
                     output_lines.append(line)
                     if live_file:
                         live_file.write(line)
                         live_file.flush()
                     if not self._quiet:
-                        sys.stdout.write(line)
-                        sys.stdout.flush()
+                        echo(raw, line, passthrough)
                 exit_code = process.wait()
             else:
                 # Timeout-aware read with threading
-                output_queue: queue.Queue[str | None] = queue.Queue()
+                output_queue: queue.Queue[tuple[bytes, str] | None] = queue.Queue()
 
                 def _reader() -> None:
                     try:
                         assert process.stdout is not None
-                        for line in process.stdout:
-                            output_queue.put(line)
+                        for item in read_chunks(process.stdout):
+                            output_queue.put(item)
                     finally:
                         output_queue.put(None)
 
@@ -141,13 +140,12 @@ class LocalExecutor:
                         queued = output_queue.get(timeout=min(remaining, 0.5))
                         if queued is None:
                             break
-                        output_lines.append(queued)
+                        output_lines.append(queued[1])
                         if live_file:
-                            live_file.write(queued)
+                            live_file.write(queued[1])
                             live_file.flush()
                         if not self._quiet:
-                            sys.stdout.write(queued)
-                            sys.stdout.flush()
+                            echo(*queued, passthrough)
                     except queue.Empty:
                         if process.poll() is not None:
                             # Process finished — drain remaining output
@@ -156,13 +154,12 @@ class LocalExecutor:
                                     drain_line = output_queue.get_nowait()
                                     if drain_line is None:
                                         break
-                                    output_lines.append(drain_line)
+                                    output_lines.append(drain_line[1])
                                     if live_file:
-                                        live_file.write(drain_line)
+                                        live_file.write(drain_line[1])
                                         live_file.flush()
                                     if not self._quiet:
-                                        sys.stdout.write(drain_line)
-                                        sys.stdout.flush()
+                                        echo(*drain_line, passthrough)
                                 except queue.Empty:
                                     break
                             break
@@ -185,9 +182,9 @@ class LocalExecutor:
                             timeout_line = output_queue.get_nowait()
                             if timeout_line is None:
                                 break
-                            output_lines.append(timeout_line)
+                            output_lines.append(timeout_line[1])
                             if live_file:
-                                live_file.write(timeout_line)
+                                live_file.write(timeout_line[1])
                         except queue.Empty:
                             break
                     exit_code = -1

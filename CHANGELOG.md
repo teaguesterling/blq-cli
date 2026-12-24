@@ -81,6 +81,12 @@
 
 ### Fixed
 
+- `exec` and `run` count every failure of a long pytest log (#69). On `auto` they take
+  the format from the command's tool when the command runs one tool (as `record` and MCP do); a format that finds no event, a
+  build driver such as `make` and a command with two tools leave the log to `auto`. The stored `format_hint` names the format used.
+- A byte that is not UTF-8 no longer kills `exec` and `run` (#70). The exit code is the
+  command's own. `--display raw` writes the command's own bytes; the other modes show and store
+  the text around the bad byte, which becomes U+FFFD.
 - MCP `query` has a time limit (`mcp.query_timeout`, 30 s, 0 for none) and a
   memory limit (`mcp.query_memory_limit`, 1GB). At either limit, and for a
   result over 1,000,000 bytes, the call returns a one-line error, and the server

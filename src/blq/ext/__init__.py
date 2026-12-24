@@ -6,11 +6,15 @@ Extension.prepare() → Executor.execute() → Collector.collect().
 
 from __future__ import annotations
 
+import codecs
+import io
 import os
+import sys
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Protocol
+from typing import IO, Any, Protocol
 
 
 @dataclass
@@ -116,3 +120,28 @@ def capture_env(base: dict[str, str] | None = None, columns: bool = True) -> dic
     if columns:
         env.setdefault("COLUMNS", str(CAPTURE_COLUMNS))
     return env
+
+
+def read_chunks(stream: IO[bytes]) -> Iterator[tuple[bytes, str]]:
+    """Read a child's binary pipe as it arrives: yield (its bytes, the same as text).
+
+    The text decodes UTF-8 with U+FFFD for a bad byte, and a character split over two reads
+    comes out whole. Newlines translate as in text mode, so stored logs are as before.
+    A read returns what is there, so output stays live.
+    """
+    decoder = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder("utf-8")("replace"), True)
+    while chunk := stream.read1(65536):  # type: ignore[attr-defined]
+        yield chunk, decoder.decode(chunk)
+    if tail := decoder.decode(b"", final=True):
+        yield b"", tail
+
+
+def echo(raw: bytes, text: str, passthrough: bool) -> None:
+    """Show a child's output: its own bytes when `passthrough`, else the decoded text."""
+    if passthrough and hasattr(sys.stdout, "buffer"):
+        sys.stdout.flush()
+        sys.stdout.buffer.write(raw)
+        sys.stdout.buffer.flush()
+    elif text:
+        sys.stdout.write(text)
+        sys.stdout.flush()
