@@ -56,7 +56,7 @@ def _is_bool(value: Any) -> bool:
     return isinstance(value, bool)
 
 
-def _is_seconds(value: Any) -> bool:
+def is_seconds(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
@@ -278,7 +278,7 @@ class UserConfig:
                             "auto_init", mcp_section["auto_init"], _is_bool, False
                         )
                     if "timeout" in mcp_section:
-                        mcp_timeout = _checked("timeout", mcp_section["timeout"], _is_seconds, 1800)
+                        mcp_timeout = _checked("timeout", mcp_section["timeout"], is_seconds, 1800)
                     if "query_timeout" in mcp_section:
                         mcp_query_timeout = _checked(
                             "query_timeout",

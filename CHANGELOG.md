@@ -4,8 +4,8 @@
 
 ### Fixed — a safe `.bird/` folder
 
-- A new `.bird/` has mode 0700, whatever the umask, from `blq init`, the MCP auto-init and `blq migrate`. The mode of an existing folder is not changed.
-- A `.bird/` (or legacy `.lq/`) that the current user does not own is not used: the search goes on to the parent folders and one line on stderr names the folder. A link must point to a folder of the user, too. `blq init` and the MCP auto-init stop at such a folder. A path given directly (`-C`, `LogStore(path)`) is not checked.
+- A new `.bird/` has mode 0700, whatever the umask, from `blq init`, the MCP auto-init and the first `blq sync`. The mode of an existing folder is not changed.
+- A `.bird/` (or legacy `.lq/`) that the current user does not own is not used: the search goes on to the parent folders and one line on stderr names the folder. A link must point to a folder of the user, too. `blq init` and the MCP auto-init stop at such a folder. `-C` only changes the folder, so a foreign `.bird/` below it is ignored too. A path given to `LogStore(path)` is not checked. The generated record hooks leave early unless `.bird` is a folder that the user owns.
 - `register.auto_init`, `mcp.auto_init` and `mcp.safe_mode` accept only a TOML boolean, and `mcp.timeout` only a whole number of 0 or more. **A wrong value now gives one warning and the safe value, not a guess:** `register.auto_init` and `mcp.auto_init` are off, `mcp.safe_mode` is on, `mcp.timeout` is 1800. Before, `auto_init = "false"` (a string) turned the feature on. A missing key keeps its default. The other settings of the file are kept.
 
 ### Fixed — failure counts when the command hides the tool

@@ -25,6 +25,7 @@ from blq.user_config import (
     UserConfig,
     is_query_memory_limit,
     is_query_timeout,
+    is_seconds,
 )
 
 # Config schema: maps dotted keys to type and default
@@ -264,6 +265,10 @@ def _parse_value(key: str, value: str) -> Any:
                 f"Invalid value '{value}' for {key}: "
                 f"a whole number of seconds, 0 to {MAX_QUERY_TIMEOUT} (0 = none)"
             )
+    if key == "mcp.timeout" and not (value.isdecimal() and is_seconds(int(value))):
+        raise ValueError(
+            f"Invalid value '{value}' for {key}: a whole number of seconds, 0 or more (0 = none)"
+        )
     if key == "mcp.query_memory_limit" and not is_query_memory_limit(value):
         raise ValueError(
             f"Invalid value '{value}' for {key}: "

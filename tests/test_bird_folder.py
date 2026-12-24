@@ -11,13 +11,17 @@ import stat
 from pathlib import Path
 
 import pytest
-import tomllib
 
 from blq.commands.core import BlqConfig, get_lq_dir
 from blq.commands.init_cmd import cmd_init, create_private_workspace
 from blq.query import LogStore
 from blq.storage import BlqStorage
 from blq.user_config import UserConfig
+
+try:
+    import tomllib
+except ImportError:  # Python 3.10
+    import tomli as tomllib  # type: ignore[import-not-found,no-redef]
 
 FOREIGN = Path("/usr/share")
 
@@ -244,3 +248,35 @@ def test_booleans_and_defaults_are_unchanged(tmp_path, caplog):
     config = _load(tmp_path, "")
     assert (config.mcp_auto_init, config.mcp_safe_mode, config.auto_init) == (True, False, False)
     assert not caplog.records
+
+
+# ---- review follow-ups -----------------------------------------------------
+
+
+def test_init_message_names_the_remedy(workspace, quiet_user_config, capsys):
+    with pytest.raises(SystemExit):
+        cmd_init(_init_args())
+
+    err = capsys.readouterr().err
+    assert "another user" in err and "owner" in err and "Run blq as" in err
+
+
+def test_config_set_refuses_what_the_loader_refuses():
+    from blq.commands.config_cmd import _parse_value
+
+    for bad in ["-1", "1.5", "abc", ""]:
+        with pytest.raises(ValueError, match="mcp.timeout"):
+            _parse_value("mcp.timeout", bad)
+    assert _parse_value("mcp.timeout", "0") == 0
+    assert _parse_value("mcp.timeout", "60") == 60
+
+
+@pytest.mark.parametrize("name", ["CLAUDE_RECORD_PRE_HOOK", "CLAUDE_RECORD_POST_HOOK"])
+def test_record_hooks_need_a_folder_of_the_user(name):
+    from blq.commands import hooks_cmd
+
+    script = getattr(hooks_cmd, name)
+
+    guard = "[[ ! -d .bird || ! -O .bird ]] && exit 0"
+    assert guard in script
+    assert script.index(guard) < script.index("mkdir") if "mkdir" in script else True

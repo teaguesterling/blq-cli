@@ -1046,7 +1046,11 @@ def cmd_init(args: argparse.Namespace) -> None:
         add_gitignore = gitignore_arg
 
     if lq_dir.exists() and not is_ours(lq_dir):
-        print(f"Error: {lq_dir} belongs to another user; not using it.", file=sys.stderr)
+        print(
+            f"Error: {lq_dir} belongs to another user; not using it. "
+            "Run blq as its owner, or change the owner of the folder.",
+            file=sys.stderr,
+        )
         sys.exit(1)
 
     if lq_dir.exists():
