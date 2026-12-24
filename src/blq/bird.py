@@ -342,6 +342,25 @@ class EventRecord:
     date: str = field(default_factory=lambda: datetime.now().strftime("%Y-%m-%d"))
 
 
+# Fold the WAL into the store once it passes this size.
+WAL_AUTOCHECKPOINT = "4MB"
+
+
+def keep_in_wal(conn: duckdb.DuckDBPyConnection) -> None:
+    """Leave new rows in the WAL when the connection closes.
+
+    Each close() otherwise checkpoints and rewrites the small tables whole:
+    `blq exec -- true` stored about 5 KB and wrote 6.9 MB. DuckDB folds the WAL
+    in by itself once it passes `wal_autocheckpoint`. An old DuckDB without the
+    pragma just keeps the old behaviour.
+    """
+    try:
+        conn.execute("PRAGMA disable_checkpoint_on_shutdown")
+        conn.execute(f"SET wal_autocheckpoint='{WAL_AUTOCHECKPOINT}'")
+    except duckdb.Error:
+        pass
+
+
 class BirdStore:
     """BIRD storage backend using DuckDB tables.
 
@@ -414,6 +433,7 @@ class BirdStore:
 
         # Open database
         conn = duckdb.connect(str(db_path))
+        keep_in_wal(conn)
 
         # Initialize schema if needed
         cls._ensure_schema(conn, lq_dir)
