@@ -372,6 +372,32 @@ def test_json_with_no_cut_exits_0(forty):
     assert done.returncode == 0
 
 
+# ── the report is never larger than the log ─────────────────────────
+
+
+def test_a_report_that_would_be_larger_than_the_log_prints_the_log(tmp_path):
+    """Six failures with six causes: their blocks are most of the log, so a list plus the
+    blocks would be longer than the log itself."""
+    path = make_project(tmp_path, "six")
+    body = "from lib import *\n\n\n"
+    for n, cause in enumerate(CAUSES):
+        locals_ = "".join(f"    value_{k} = {n * k}\n" for k in range(10))
+        body += f"def test_case_{n}():\n{locals_}    {cause}\n\n\n"
+    (path / "tests" / "test_six.py").write_text(body)
+
+    done = run_tests(path)
+    whole = blq(  # the same run, with the log printed whole
+        path, "exec", "--name", "t", f"{PYTEST} tests", env={"BLQ_DISPLAY_BYTES": "1000000"}
+    )
+
+    log_bytes = len(whole.stdout.encode())
+    head = done.stdout.splitlines()[-1]
+    assert HEAD.match(head)
+    assert log_bytes > 4_000  # past the print-whole line, so the report path runs
+    assert len(done.stdout.encode()) <= log_bytes + 5  # only the ref digits may differ
+    assert "=== FAILURES" in done.stdout  # the log itself, not a report of it
+
+
 # ── 7: the other modes are unchanged ─────────────────────────────────
 
 

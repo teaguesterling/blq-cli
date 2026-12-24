@@ -395,7 +395,11 @@ def run_report(
 
     room = REPORT_BYTES - sum(_size(line) + 1 for line in [*lines, head])
     blocks = _blocks(log_lines, listed, ids, ref, room)
-    return "".join(f"{line}\n" for line in [*lines, *blocks, head])
+    report = "".join(f"{line}\n" for line in [*lines, *blocks, head])
+    whole = f"{log}{head}\n"
+    if mode == "auto" and _size(report) > _size(whole):
+        return whole  # a report longer than the log it reports on helps nobody
+    return report
 
 
 def short_event(row: dict[str, Any]) -> dict[str, Any]:
