@@ -418,6 +418,27 @@ def test_a_printed_id_runs_with_pytest_when_the_line_has_no_raise_location(tmp_p
     assert "3 failed" in again.stdout, again.stdout  # the ids select their tests
 
 
+def test_a_fixture_setup_error_gets_the_block_of_its_setup_section(tmp_path):
+    """The parser's range for a setup error is the one `ERROR id - message` summary line; the
+    block must be the section `ERROR at setup of <test>`, with the conftest source."""
+    path = make_project(tmp_path, "setup")
+    fixtures = "import pytest\n\n\n" + "".join(
+        f"@pytest.fixture\ndef fix_{n}():\n    cfg = {{'k': {n}}}\n"
+        f"    raise RuntimeError('fixture broke')\n\n\n"
+        for n in range(30)
+    )
+    (path / "conftest.py").write_text("import sys\nsys.path.insert(0, '.')\n" + fixtures)
+    tests = "".join(f"def test_{n}(fix_{n}):\n    pass\n\n\n" for n in range(30))
+    (path / "tests" / "test_setup.py").write_text(tests)
+
+    done = run_tests(path)
+
+    assert "ERROR at setup of test_0" in done.stdout, done.stdout
+    assert "cfg = {'k': 0}" in done.stdout  # the fixture's own source
+    assert ">       raise RuntimeError('fixture broke')" in done.stdout
+    assert "--- 30 failures with this cause, first: tests/test_setup.py::test_0" in done.stdout
+
+
 # ── 7: the other modes are unchanged ─────────────────────────────────
 
 

@@ -126,12 +126,33 @@ def _cause(event: EventSummary, test_id: str | None) -> tuple[str | None, int | 
     return (event.ref_file, line, re.sub(r"\d+", "N", _first_line(event.message)))
 
 
+_SECTION = re.compile(r"^_+ ERROR (?:at|during) (?:setup|teardown) of (.+?) _+$")
+_SECTION_END = re.compile(r"^(?:_{3,}|={3,}) ")
+
+
+def _setup_section(log_lines: Sequence[str], test_name: str) -> list[str]:
+    """The lines of pytest's `_ ERROR at setup of <test> _` section, or none."""
+    for index, line in enumerate(log_lines):
+        found = _SECTION.match(line.rstrip())
+        if not found or found.group(1).split("::")[-1].split(".")[-1] != test_name.split(".")[-1]:
+            continue
+        end = index + 1
+        while end < len(log_lines) and not _SECTION_END.match(log_lines[end]):
+            end += 1
+        return [row.rstrip() for row in log_lines[index:end]]
+    return []
+
+
 def _block(log_lines: Sequence[str], event: EventSummary) -> list[str]:
     """The log lines of one failure, as the tool printed them (padding rows shortened)."""
     start, end = event.log_line_start, event.log_line_end
     if not start or not end:
         return []
     rows = [line.rstrip() for line in log_lines[max(start - 1, 0) : end]]
+    if event.test_name and all(row.startswith("ERROR ") or not row for row in rows):
+        # A setup error: the parser gives the one summary line; the failure is in the
+        # pytest section `ERROR at setup of <test>` (conftest source, fixture values)
+        rows = _setup_section(log_lines, event.test_name) or rows
     while rows and not rows[-1]:
         rows.pop()
     return [
