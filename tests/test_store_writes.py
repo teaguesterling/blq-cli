@@ -43,3 +43,23 @@ def test_rows_in_wal_are_visible_to_next_open(tmp_path):
     with BirdStore.open(lq_dir, read_only=True) as store:
         keys = {r[0] for r in store._conn.execute("SELECT key FROM blq_metadata").fetchall()}
     assert {"k1", "k2"} <= keys
+
+
+def _store_with_wal(tmp_path) -> Path:
+    lq_dir = tmp_path / ".bird"
+    lq_dir.mkdir()
+    BirdStore.open(lq_dir).close()
+    _add_row(lq_dir, "k1")
+    assert (lq_dir / "blq.duckdb.wal").exists()
+    return lq_dir
+
+
+def test_clean_schema_removes_the_wal_with_the_store(tmp_path):
+    """A WAL left beside a new store would be replayed into it."""
+    from blq.commands.clean_cmd import _clean_schema
+
+    lq_dir = _store_with_wal(tmp_path)
+    _clean_schema(lq_dir, confirm=True)
+
+    assert not (lq_dir / "blq.duckdb").exists()
+    assert not (lq_dir / "blq.duckdb.wal").exists()
