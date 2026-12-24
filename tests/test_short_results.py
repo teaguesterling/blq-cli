@@ -65,8 +65,9 @@ def test_piped_exec_prints_a_report(project, env):
     assert done.returncode == 2
     assert out.pop() == "FAIL exit=2 errors=23 warnings=0 ref=make:1"  # the ref is the last line
     assert out[0:3] == ["alpha.c: 9", "beta.c: 8", "gamma.c: 6"]
-    listed = out  # all 23 errors have a line: the byte limit, not a count of 20, cuts a report
-    assert sum(1 for line in listed if re.match(r"(alpha|beta|gamma)\.c:\d+:5: '", line)) == 23
+    # all 23 errors have a line: the byte limit, not a count of 20, cuts a report
+    listed = [line for line in out if re.match(r"(alpha|beta|gamma)\.c:\d+:5: '", line)]
+    assert len(listed) == 23
     assert "alpha.c:3:5: 'thing' undeclared (first use in this function)" in out
     assert "23x 'thing' undeclared (first use in this function)" in out
     assert "more: blq errors" not in done.stdout
