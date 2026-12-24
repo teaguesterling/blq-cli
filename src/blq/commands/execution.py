@@ -11,6 +11,8 @@ import logging
 import os
 import platform
 import queue
+import re
+import shlex
 import signal
 import socket
 import subprocess
@@ -124,15 +126,53 @@ _DRIVER_FORMATS = {
 }
 
 
+# Segments that only prepare or report; they run no tool whose output is parsed.
+_SETUP = {"cd", "export", "set", "source", ".", "mkdir", "echo", "true"}
+
+
+def _single_tool(command: str) -> str | None:
+    """The one segment of `command` that runs a tool, or None if there are two or it is unclear.
+
+    Segments split at `;`, `&&`, `||`, `&` and newlines outside quotes; a pipe stays inside its
+    segment. A subshell, `$(...)`, backticks and `sh -c` give None.
+    """
+    if "`" in command or "$(" in command:
+        return None
+    try:
+        lex = shlex.shlex(command, posix=True, punctuation_chars=";&|()<>\n")
+        lex.whitespace, lex.whitespace_split, lex.commenters = " \t\r", True, ""
+        tokens = list(lex)
+    except ValueError:
+        return None
+    segments: list[list[str]] = [[]]
+    for tok in tokens:
+        if "(" in tok or ")" in tok:
+            return None
+        if tok in {";", "&&", "||", "&", "\n", ";;"} or set(tok) == {"\n"}:
+            segments.append([])
+        else:
+            segments[-1].append(tok)
+    tools = [
+        seg
+        for seg in segments
+        if seg and seg[0] not in _SETUP and not all(re.fullmatch(r"\w+=.*", t) for t in seg)
+    ]
+    if len(tools) != 1 or (tools[0][0] in ("sh", "bash", "zsh") and "-c" in tools[0]):
+        return None
+    return shlex.join(tools[0])
+
+
 def _parse_run(output: str, format_hint: str, command: str) -> tuple[list[dict[str, Any]], str]:
     """Parse a run's log: the events, and the format hint that produced them.
 
     On `auto`, the command's tool names the format (duck_hunt's own auto guess reads only the
-    first 8 KB, which misses the summary of a long pytest log). A format that finds no event,
-    and a build driver, leave the log to `auto`, as before.
+    first 8 KB, which misses the summary of a long pytest log), but only when the command runs
+    one tool. A format that finds no event, a build driver and a command that runs two tools
+    leave the log to `auto`, as before.
     """
     if format_hint == "auto":
-        guess = detect_format_from_command(command)
+        tool = _single_tool(command)
+        guess = detect_format_from_command(tool) if tool else "auto"
         if guess != "auto" and guess not in _DRIVER_FORMATS:
             events = parse_log_content(output, guess)
             if events:
@@ -985,6 +1025,7 @@ def _execute_command(
 
     completed_at = datetime.now()
     output = "".join(output_lines)
+    output_lines = output.splitlines(keepends=True)  # the reads are chunks, not lines
     duration_sec = (completed_at - started_at).total_seconds()
 
     # Save raw output if requested

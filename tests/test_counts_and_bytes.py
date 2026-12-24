@@ -284,7 +284,6 @@ def two_tools(project):
         "ruff check --select F r.py\n{py} test_f.py",
         'sh -c "ruff check --select F r.py; {py} test_f.py"',
         "(ruff check --select F r.py; {py} test_f.py)",
-        "echo $(ruff check --select F r.py; {py} test_f.py | tail -n 100)",
     ],
 )
 def test_a_command_with_two_tools_gets_the_events_main_gets(two_tools, command):
@@ -332,3 +331,23 @@ def test_the_legacy_log_counts_lines_not_chunks(project):
     stats = json.loads(done.stdout)["output_stats"]
     assert stats["lines"] == 4
     assert stats["tail"] == ["a", "bcde", "f", "g"]
+
+
+@pytest.mark.parametrize(
+    "command,tool",
+    [
+        ("pytest -q", "pytest -q"),
+        ("cd x && pytest -q", "pytest -q"),
+        ("pytest -q | tail -5", "pytest -q '|' tail -5"),
+        ("ruff check .; pytest", None),
+        ("echo $(ruff check .; pytest)", None),
+        ("echo `pytest`", None),
+        ("sh -c 'pytest'", None),
+        ("(cd x; pytest)", None),
+        ("pytest 'unclosed", None),
+    ],
+)
+def test_single_tool_names_the_one_tool_or_nothing(command, tool):
+    from blq.commands.execution import _single_tool
+
+    assert _single_tool(command) == tool

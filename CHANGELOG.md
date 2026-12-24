@@ -82,8 +82,8 @@
 ### Fixed
 
 - `exec` and `run` count every failure of a long pytest log (#69). On `auto` they take
-  the format from the command's tool (as `record` and MCP do); a format that finds no event, and a
-  build driver such as `make`, leave the log to `auto`. The stored `format_hint` names the format used.
+  the format from the command's tool when the command runs one tool (as `record` and MCP do); a format that finds no event, a
+  build driver such as `make` and a command with two tools leave the log to `auto`. The stored `format_hint` names the format used.
 - A byte that is not UTF-8 no longer kills `exec` and `run` (#70). The exit code is the
   command's own. `--display raw` writes the command's own bytes; the other modes show and store
   the text around the bad byte, which becomes U+FFFD.
