@@ -295,7 +295,8 @@ def test_a_command_with_two_tools_keeps_both_and_counts_pytest_once(two_tools, c
     done = blq(two_tools, "exec", "--name", "t", "--json", "--error-limit", "500", command)
 
     shown = [(e["ref_file"], e["message"]) for e in json.loads(done.stdout)["errors"]]
-    assert [ref for ref, _ in shown].count("test_f.py") == 3  # a list: a double count fails
+    ran = 0 if "&&" in command else 3  # ruff fails first, so `&&` never runs pytest
+    assert [ref for ref, _ in shown].count("test_f.py") == ran  # a list: a double count fails
     for event in others:  # no event of the other tool that was found before is lost
         assert event in shown
 
