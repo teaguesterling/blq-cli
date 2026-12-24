@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed — faster write of events
+
+- `BirdStore.write_events` stores all events of a run in one statement, not one `INSERT` for each. A run with 2,341 events takes 0.15 s, not 8 s, after the command ends. The stored rows are equal, and a bad event now writes none of them (#75).
+
 ### Fixed — failure counts when the command hides the tool
 
 - `blq exec make test`, `sh ci.sh` and a command with two tools now count each pytest failure once: on `auto`, a log that holds `short test summary info` is read as pytest, and the rest of the log as before (#73).

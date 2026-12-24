@@ -1679,47 +1679,45 @@ class BirdStore:
 
         date = datetime.now().strftime("%Y-%m-%d")
 
-        for idx, event in enumerate(events):
-            event_id = str(uuid.uuid4())
-
-            self._conn.execute(
-                """
-                INSERT INTO events (
-                    id, invocation_id, event_index, client_id, hostname,
-                    event_type, severity, ref_file, ref_line, ref_column,
-                    message, code, rule, tool_name, category, test_name,
-                    fingerprint, log_line_start, log_line_end, log_content,
-                    context, metadata, format_used, date
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                [
-                    event_id,
-                    invocation_id,
-                    event.get("event_id", idx),  # Use event_id if provided
-                    client_id,
-                    hostname,
-                    event.get("event_type"),
-                    event.get("severity"),
-                    event.get("ref_file"),
-                    event.get("ref_line"),
-                    event.get("ref_column"),
-                    event.get("message"),
-                    event.get("error_code") or event.get("code"),
-                    event.get("rule"),
-                    event.get("tool_name"),
-                    event.get("category"),
-                    event.get("test_name"),
-                    event.get("fingerprint"),
-                    event.get("log_line_start"),
-                    event.get("log_line_end"),
-                    truncate_log_content(event.get("log_content")),
-                    event.get("context"),
-                    json.dumps(event.get("metadata")) if event.get("metadata") else None,
-                    format_used,
-                    date,
-                ],
+        # One statement, one list for each column: it is much faster than one
+        # INSERT for each event, and a bad event writes none.
+        cols = {
+            "id": ("UUID", [str(uuid.uuid4()) for _ in events]),
+            "event_index": ("INTEGER", [e.get("event_id", i) for i, e in enumerate(events)]),
+            "event_type": ("VARCHAR", [e.get("event_type") for e in events]),
+            "severity": ("VARCHAR", [e.get("severity") for e in events]),
+            "ref_file": ("VARCHAR", [e.get("ref_file") for e in events]),
+            "ref_line": ("INTEGER", [e.get("ref_line") for e in events]),
+            "ref_column": ("INTEGER", [e.get("ref_column") for e in events]),
+            "message": ("VARCHAR", [e.get("message") for e in events]),
+            "code": ("VARCHAR", [e.get("error_code") or e.get("code") for e in events]),
+            "rule": ("VARCHAR", [e.get("rule") for e in events]),
+            "tool_name": ("VARCHAR", [e.get("tool_name") for e in events]),
+            "category": ("VARCHAR", [e.get("category") for e in events]),
+            "test_name": ("VARCHAR", [e.get("test_name") for e in events]),
+            "fingerprint": ("VARCHAR", [e.get("fingerprint") for e in events]),
+            "log_line_start": ("INTEGER", [e.get("log_line_start") for e in events]),
+            "log_line_end": ("INTEGER", [e.get("log_line_end") for e in events]),
+            "log_content": (
+                "VARCHAR",
+                [truncate_log_content(e.get("log_content")) for e in events],
+            ),
+            "context": ("VARCHAR", [e.get("context") for e in events]),
+            "metadata": (
+                "JSON",
+                [json.dumps(e["metadata"]) if e.get("metadata") else None for e in events],
+            ),
+        }
+        self._conn.execute(
+            f"""
+            INSERT INTO events (
+                {", ".join(cols)}, invocation_id, client_id, hostname, format_used, date
             )
+            SELECT {", ".join(f"unnest(?::{t}[])" for t, _ in cols.values())}, ?, ?, ?, ?, ?
+            """,
+            [values for _, values in cols.values()]
+            + [invocation_id, client_id, hostname, format_used, date],
+        )
 
         return len(events)
 
