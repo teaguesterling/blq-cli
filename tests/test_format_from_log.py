@@ -111,7 +111,8 @@ def test_explicit_format_is_unchanged(logs):
 def _pytest_log(name):
     return (
         f"F{' ' * 72}[100%]\n{'=' * 35} FAILURES {'=' * 35}\n{'_' * 36} test_a {'_' * 36}\n\n"
-        f"    def test_a():\n>       assert 1 == 2\nE       assert 1 == 2\n\n{name}:2: AssertionError\n"
+        f"    def test_a():\n>       assert 1 == 2\nE       assert 1 == 2\n\n"
+        f"{name}:2: AssertionError\n"
         f"{'=' * 27} short test summary info {'=' * 28}\nFAILED {name}::test_a - assert 1 == 2\n"
         "1 failed in 0.02s\n"
     )
