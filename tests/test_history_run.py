@@ -85,15 +85,30 @@ def test_history_no_git_at_all(env):
     assert "NaN" not in r.stdout and "nan" not in r.stdout
 
 
-def test_format_history_missing_branch_and_nan():
+def test_format_history_missing_branch_and_commit():
     from blq.output import format_history
 
-    nan = float("nan")
     rows = [
-        {"run_id": 1, "tag": "t", "status": "completed", "git_commit": "abcdef0123",
-         "git_branch": nan, "git_dirty": nan, "exit_code": 0, "started_at": "2026-01-01"},
-        {"run_id": 2, "tag": "t", "status": "completed", "git_commit": nan,
-         "git_branch": "main", "git_dirty": None, "exit_code": 0, "started_at": "2026-01-01"},
+        {
+            "run_id": 1,
+            "tag": "t",
+            "status": "completed",
+            "git_commit": "abcdef0123",
+            "git_branch": None,
+            "git_dirty": None,
+            "exit_code": 0,
+            "started_at": "2026-01-01",
+        },
+        {
+            "run_id": 2,
+            "tag": "t",
+            "status": "completed",
+            "git_commit": None,
+            "git_branch": "main",
+            "git_dirty": None,
+            "exit_code": 0,
+            "started_at": "2026-01-01",
+        },
     ]
     out = format_history(rows)
     assert "abcdef0" in out and "(main)" in out

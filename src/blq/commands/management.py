@@ -1105,7 +1105,8 @@ def cmd_history(args: argparse.Namespace) -> None:
         """).df()
 
         # Convert to list of dicts for formatting
-        data = result.to_dict(orient="records")
+        # A missing value is None, not pandas NaN: NaN has no len() and is not JSON.
+        data = result.astype(object).where(result.notna(), None).to_dict(orient="records")
 
         if not data:
             if status_filter:

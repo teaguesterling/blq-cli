@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed — `blq history` and `blq run` messages
+
+- `blq history` no longer crashes (`TypeError: object of type 'float' has no len()`) when some runs have a git commit or branch and some have none; `--json` prints `null`, not `NaN`.
+- `blq run NAME` with an unknown name lists the registered commands (at most 10, then a count). `blq run` with no name lists them with one usage line, not the general help (exit 1 as before). With nothing registered it says so, and prints a `blq run -R ...` line only when the first word is a program on PATH.
+
 ### Fixed — a safe `.bird/` folder
 
 - A new `.bird/` has mode 0700, whatever the umask, from `blq init`, the MCP auto-init and the first `blq sync`. The mode of an existing folder is not changed.
