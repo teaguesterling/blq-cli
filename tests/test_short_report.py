@@ -377,6 +377,6 @@ def test_failures_that_differ_in_a_name_stay_two_causes(tmp_path):
         "def test_b():\n    assert 1 == 2, 'bad beta'\n"
     )
 
-    done = run_tests(path)
+    done = run_tests(path, "--display", "highlights")
 
     assert done.stdout.count("--- ") == 2

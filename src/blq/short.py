@@ -108,13 +108,19 @@ def _event_line(event: EventSummary, test_id: str | None = None) -> str:
     return f"{place}: {message}" if place else message
 
 
-def _cause(event: EventSummary) -> tuple[str | None, int | None, str]:
-    """What makes two failures one cause: the same raise location and the same first message line.
+def _cause(event: EventSummary, test_id: str | None) -> tuple[str | None, int | None, str]:
+    """What makes two failures one cause: the same raise place and the same first message line.
 
-    Digits and values in the message count, so `x=1` and `x=2` are two causes: when in doubt,
-    two causes stay two.
+    The raise place is the file and line; when the failure is raised in the test's own file
+    (an `assert`), only the file counts, as each test has its own line there.
+    Digits in the message are read as one `N`, so `value 3 mismatch` and `value 4 mismatch`
+    are one cause: 60 near-copies of one block would fill the report. Words and quoted values
+    still differ, so `'x'` and `'y'` are two causes: when in doubt, two causes stay two.
     """
-    return (event.ref_file, event.ref_line, _first_line(event.message))
+    home = test_id.split("::", 1)[0] if test_id and "::" in test_id else ""
+    own = bool(home and event.ref_file and _same_file(home, event.ref_file))
+    line = None if own else event.ref_line
+    return (event.ref_file, line, re.sub(r"\d+", "N", _first_line(event.message)))
 
 
 def _block(log_lines: Sequence[str], event: EventSummary) -> list[str]:
@@ -250,7 +256,7 @@ def _blocks(
     groups: dict[tuple[str | None, int | None, str], list[int]] = {}
     for index, event in enumerate(events):
         if event.test_name and event.log_line_start and event.log_line_end:
-            groups.setdefault(_cause(event), []).append(index)
+            groups.setdefault(_cause(event, ids.get(index)), []).append(index)
     out: list[str] = []
     used = 0
     shown = 0
