@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed — setup-error block of a test name in two files
+
+- The report block of a pytest setup error showed the section of another test when two files had a test of the same name (pytest's `ERROR at setup of <name>` has no file). The n-th setup error with a name now gets the n-th section with that name; if the counts differ, no section is shown and the summary line is used.
+
 ### Fixed — `blq history` and `blq run` messages
 
 - `blq history` no longer crashes (`TypeError: object of type 'float' has no len()`) when some runs have a git commit or branch and some have none; `blq history --json` leaves out the key of a missing value (it printed `NaN`, or `"NaT"` for `completed_at`, before). `format_history` itself takes NaN/NaT as missing.
