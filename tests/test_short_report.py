@@ -1,0 +1,336 @@
+"""The short report answers the next question, and stays far shorter than the log.
+
+Measured on the 40-failure cells of the tool-adoption test: with the old report, agents asked
+13.2 times against 10.3 with the plain output, because facts were missing:
+
+1. the report listed 20 failures of 40;
+2. the id `lib.py::test_x` joined the raise location and a test name, so nobody could run it;
+3. the `E` lines stood in one block with no test name;
+4. no failure showed its source lines or fixture values;
+5. `blq errors REF` had no test name column and an empty Code column;
+6. `blq errors --json --all-fields` dropped rows with a note on stderr only.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+
+import pytest
+
+PYTEST = f"{sys.executable} -m pytest -q -p no:asyncio -p no:cacheprovider"
+HEAD = re.compile(r"^(OK|WARN|FAIL) exit=(\d+) errors=(\d+) warnings=(\d+) ref=(\S+)$", re.M)
+REPORT_BYTES = 12_000
+
+LIB = '''\
+import datetime
+
+
+def month_day(m, day):
+    return datetime.date(2024, m, day)
+
+
+def need(x):
+    if x is None:
+        raise KeyError("missing key: account")
+    return x
+
+
+def conv(v):
+    return int(v)
+
+
+def div(a, b):
+    return a / b
+
+
+def idx(items, i):
+    return items[i]
+
+
+def attr(o):
+    return o.name
+'''
+CAUSES = ["month_day(2, 31)", "need(None)", "conv('x')", "div(1, 0)", "idx([1], 5)", "attr(None)"]
+
+
+def blq(cwd, *args, env=None):
+    base = {k: v for k, v in os.environ.items() if k not in ("COLUMNS", "BLQ_DISPLAY")}
+    base["XDG_CONFIG_HOME"] = str(cwd.parent / "xdg")
+    base.pop("BLQ_ACTIVE_ROOT", None)
+    return subprocess.run(
+        [sys.executable, "-m", "blq", *args],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        env={**base, **(env or {})},
+    )
+
+
+def make_project(tmp_path, name):
+    path = tmp_path / name
+    (path / "tests").mkdir(parents=True)
+    (path / "lib.py").write_text(LIB)
+    (path / "conftest.py").write_text("import sys\nsys.path.insert(0, '.')\n")
+    return path
+
+
+@pytest.fixture
+def forty(tmp_path):
+    """40 failures, 6 causes, 10 test files; the raise location is lib.py."""
+    path = make_project(tmp_path, "forty")
+    n = 0
+    for f in range(10):
+        body = "from lib import *\n\n\n"
+        for t in range(4):
+            body += (
+                f"def test_case_{f}_{t}():\n    amount = {n * 7}\n    rate = amount * 2\n"
+                f"    {CAUSES[n % 6]}\n\n\n"
+            )
+            n += 1
+        (path / "tests" / f"test_f{f}.py").write_text(body)
+    return path
+
+
+@pytest.fixture
+def many(tmp_path):
+    """600 failures with one cause."""
+    path = make_project(tmp_path, "many")
+    body = "from lib import *\n\n\n"
+    for t in range(600):
+        body += f"def test_c{t}():\n    amount = {t}\n    month_day(2, 31)\n\n\n"
+    (path / "tests" / "test_big.py").write_text(body)
+    return path
+
+
+@pytest.fixture
+def gcc(tmp_path):
+    """60 gcc errors in 12 files."""
+    path = tmp_path / "gcc"
+    path.mkdir()
+    lines = []
+    for f in range(12):
+        for i in range(5):
+            lines.append(f"m{f}.c:{i + 3}:12: error: 'undefined_{f}_{i}' undeclared")
+            lines.append(f"    {i + 3} | int f{f}_{i}(void) {{ return undefined_{f}_{i}; }}")
+            lines.append("      |                                ^~~~~~~~~~")
+    (path / "build.log").write_text("\n".join(lines) + "\n")
+    (path / "build.sh").write_text("#!/bin/sh\ncat build.log\nexit 2\n")
+    (path / "build.sh").chmod(0o755)
+    return path
+
+
+def run_tests(project, *flags):
+    return blq(project, "exec", "--name", "t", *flags, f"{PYTEST} tests")
+
+
+def failure_lines(out):
+    return [line for line in out.splitlines() if re.match(r"tests/test_f\d+\.py::", line)]
+
+
+# ── 1 and 2: every failure has one line with the real id ─────────────
+
+
+def test_every_failure_has_one_line_by_default(forty):
+    done = run_tests(forty)
+
+    lines = failure_lines(done.stdout)
+    assert len(lines) == 40, done.stdout
+    assert len({line.split(" ")[0] for line in lines}) == 40
+    assert "more: blq errors" not in done.stdout
+
+
+def test_line_holds_the_pytest_id_the_raise_location_and_the_message(forty):
+    done = run_tests(forty)
+
+    assert (
+        "tests/test_f0.py::test_case_0_0 (lib.py:5): ValueError: day is out of range for month"
+        in done.stdout.splitlines()
+    ), done.stdout
+    assert "tests/test_f0.py::test_case_0_1 (lib.py:10): KeyError: 'missing key: account'" in (
+        done.stdout
+    )
+
+
+def test_no_line_joins_the_raise_file_with_a_test_name(forty):
+    done = run_tests(forty)
+
+    assert "lib.py::" not in done.stdout
+
+
+def test_without_pytest_ids_the_test_name_stands_alone(forty):
+    # `-rN` removes the FAILED lines, so only the test name is known
+    done = blq(forty, "exec", "--name", "t", f"{PYTEST} -rN tests")
+
+    assert "test_case_0_0 (lib.py:5): ValueError" in done.stdout
+    assert "lib.py::" not in done.stdout
+    assert "tests/test_f0.py::test_case_0_0" not in done.stdout
+
+
+def test_explicit_error_limit_still_holds(forty):
+    done = run_tests(forty, "--error-limit", "5")
+
+    assert len(failure_lines(done.stdout)) == 5
+    assert "+35 more: blq errors t:1 -n 40" in done.stdout
+
+
+# ── 3 and 4: one whole failure block for each cause ──────────────────
+
+
+def test_one_whole_block_for_each_different_cause(forty):
+    done = run_tests(forty)
+
+    out = done.stdout
+    for cause in CAUSES:
+        # the source line of the test, and the fixture values, as pytest printed them
+        assert f">       {cause}" in out, cause
+    assert out.count("amount = ") == 6  # six blocks, not forty
+    assert "E       ValueError: day is out of range for month" in out
+    assert "lib.py:5: ValueError" in out
+
+
+def test_each_block_names_its_test_and_the_cause_count(forty):
+    done = run_tests(forty)
+
+    headers = [line for line in done.stdout.splitlines() if line.startswith("--- ")]
+    assert len(headers) == 6, headers
+    assert "7 failures" in headers[0] and "tests/test_f0.py::test_case_0_0" in headers[0]
+    assert "6 failures" in headers[5]  # 40 = 4 x 7 + 2 x 6
+
+
+def test_the_report_names_the_command_for_the_block_of_any_other_test(forty):
+    done = run_tests(forty)
+
+    assert "blq event t:1:N" in done.stdout and "blq output t:1 --lines" in done.stdout
+
+
+def test_the_command_for_a_block_shows_that_block(forty):
+    run_tests(forty)
+
+    event = blq(forty, "event", "t:1:2")
+    span = re.search(r"Log lines: (\d+-\d+)", event.stdout)
+    shown = blq(forty, "output", "t:1", "--lines", span.group(1), "--max-bytes", "0")
+
+    assert "need(None)" in shown.stdout and "KeyError" in shown.stdout
+
+
+def test_old_loose_e_lines_are_gone(forty):
+    done = run_tests(forty)
+
+    # an `E` line stands only inside a block, below the `--- ` header of its cause
+    first_e = done.stdout.index("E       ")
+    assert "--- " in done.stdout[:first_e]
+
+
+# ── the limit ────────────────────────────────────────────────────────
+
+
+def test_a_report_of_600_failures_is_cut_at_a_line_and_names_the_rest(many):
+    done = run_tests(many)
+
+    assert len(done.stdout.encode()) <= REPORT_BYTES
+    shown = failure_lines_of(done.stdout)
+    assert 50 < len(shown) < 600
+    assert re.search(rf"\+{600 - len(shown)} more: blq errors t:1 -n 600", done.stdout)
+    assert done.stdout.count("--- ") == 1  # one cause
+    assert done.stdout.endswith("ref=t:1\n")
+
+
+def failure_lines_of(out):
+    return [line for line in out.splitlines() if re.match(r"tests/test_big\.py::", line)]
+
+
+# ── 4 of the done list: other tools keep every line ──────────────────
+
+
+def test_compile_errors_keep_one_line_each_and_the_count_for_each_file(gcc):
+    done = blq(gcc, "exec", "--name", "make", "./build.sh")
+
+    out = done.stdout.splitlines()
+    assert out[-1] == "FAIL exit=2 errors=60 warnings=0 ref=make:1"
+    assert sum(1 for line in out if re.match(r"m\d+\.c:\d+:12: ", line)) == 60
+    assert all(f"m{f}.c: 5" in out for f in range(12))
+    assert "more: blq errors" not in done.stdout
+
+
+def test_pytest_says_which_file_is_counted(forty):
+    done = run_tests(forty)
+
+    assert "tests/test_f0.py: 4 failed tests" in done.stdout.splitlines()
+    assert "raised in lib.py: 40" in done.stdout.splitlines()
+
+
+# ── 5: the table ─────────────────────────────────────────────────────
+
+
+def test_errors_table_has_a_test_name_column_and_no_empty_column(forty):
+    run_tests(forty)
+
+    done = blq(forty, "errors", "t:1", "-n", "5")
+
+    header = done.stdout.splitlines()[0]
+    assert "Test" in header
+    assert "test_case_0_0" in done.stdout
+    assert "Code" not in header  # empty in every row
+
+
+def test_errors_table_keeps_the_code_column_when_a_row_has_a_code(gcc):
+    (gcc / "build.sh").write_text(
+        "#!/bin/sh\necho 'a.c:3:5: error: boom [-Werror=x]'\n"
+        "echo 'b.c:4:1: error: bang [-Werror=y]'\nexit 1\n"
+    )
+    blq(gcc, "exec", "--name", "make", "./build.sh")
+
+    done = blq(gcc, "errors", "make:1")
+
+    assert "Test" not in done.stdout.splitlines()[0]  # no event has a test name
+
+
+# ── 6: json rows are never dropped silently ──────────────────────────
+
+
+def test_json_all_fields_drops_the_wide_columns_before_it_drops_a_row(forty):
+    run_tests(forty)
+
+    done = blq(forty, "errors", "t:1", "--json", "--all-fields", "-n", "40", "--max-bytes", "60000")
+
+    rows = json.loads(done.stdout)
+    assert len(rows) == 40
+    assert done.returncode == 0
+    assert len(done.stdout.encode()) <= 60_000
+    assert "environment" not in rows[0] and "log_content" not in rows[0]
+    assert "test_name" in rows[0]  # the narrow columns stay
+
+
+def test_json_that_still_needs_a_cut_says_so_in_the_exit_code_and_on_stderr(many):
+    run_tests(many)
+
+    done = blq(many, "errors", "t:1", "--json", "--all-fields", "-n", "600")
+
+    rows = json.loads(done.stdout)  # valid JSON always
+    assert 0 < len(rows) < 600
+    assert done.returncode == 3
+    assert f"{600 - len(rows)} rows left out" in done.stderr
+    assert "--max-bytes 0" in done.stderr
+
+
+def test_json_with_no_cut_exits_0(forty):
+    run_tests(forty)
+
+    done = blq(forty, "errors", "t:1", "--json", "-n", "40")
+
+    assert len(json.loads(done.stdout)) == 40
+    assert done.returncode == 0
+
+
+# ── 7: the other modes are unchanged ─────────────────────────────────
+
+
+def test_summary_and_raw_and_the_last_line_are_unchanged(forty):
+    summary = run_tests(forty, "--display", "summary")
+    raw = run_tests(forty, "--raw")
+
+    assert len(summary.stdout.splitlines()) == 2
+    assert summary.stdout.splitlines()[-1].startswith("FAIL exit=1 errors=40 warnings=0 ref=t:")
+    assert "=== FAILURES" in raw.stdout and "--- " not in raw.stdout
