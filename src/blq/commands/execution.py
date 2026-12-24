@@ -133,7 +133,12 @@ _PYTEST_SUMMARY = re.compile(r"^=+ short test summary info =+$", re.M)
 _PYTEST_START = re.compile(
     r"^=+ (test session starts|FAILURES|ERRORS|short test summary info) =+$", re.M
 )
-_PYTEST_RESULT = re.compile(r"^(=+ )?(\d+ \w+|no tests ran)[^\n]* in [\d.]+s[^\n]*$", re.M)
+_PYTEST_RESULT = re.compile(
+    r"^(=+ )?(\d+ (failed|passed|errors?|skipped|xfailed|xpassed|deselected|warnings?)"
+    r"|no tests ran)"
+    r"[^\n]* in [\d.]+s[^\n]*$",
+    re.M,
+)
 
 # Segments that only prepare or report; they run no tool whose output is parsed.
 _SETUP = {"cd", "export", "set", "source", ".", "mkdir", "echo", "true"}
@@ -206,11 +211,14 @@ def _parse_run(output: str, format_hint: str, command: str) -> tuple[list[dict[s
 
 
 def _without_pytest(output: str) -> str:
-    """The log without the pytest part: from its first header to its last result line."""
-    start = _PYTEST_START.search(output)
-    assert start  # the caller found the summary header, which is one of these
-    ends = list(_PYTEST_RESULT.finditer(output, start.start()))
-    return output[: start.start()] + (output[ends[-1].end() :] if ends else "")
+    """The log without its pytest runs: each from its first header to its result line."""
+    rest, pos = [], 0
+    while start := _PYTEST_START.search(output, pos):
+        rest.append(output[pos : start.start()])
+        summary = _PYTEST_SUMMARY.search(output, start.start())
+        result = _PYTEST_RESULT.search(output, summary.end()) if summary else None
+        pos = result.end() if result else len(output)
+    return "".join(rest) + output[pos:]
 
 
 def _print_run_summary(
