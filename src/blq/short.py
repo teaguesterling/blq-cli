@@ -24,6 +24,12 @@ TAIL_LINES = 10
 #: A first guess; BLQ_DISPLAY_BYTES overrides it for the test that sets it.
 DISPLAY_BYTES = 4_000
 DETAIL_BYTES = 2_000
+#: A failure report is cut at this many bytes, whatever the number of failures.
+#: The failure lines get LINE_BYTES of it; the blocks get what is left.
+REPORT_BYTES = 12_000
+LINE_BYTES = 7_000
+#: A first block is never cut below this size, so one cause is always whole when it can be.
+BLOCK_FLOOR = 3_000
 DISPLAY_MODES = ("raw", "highlights", "summary", "auto")
 FILLER_COLUMNS = 80
 EVENT_COLUMNS = ("ref", "severity", "ref_file", "ref_line", "ref_column", "test_name", "message")
@@ -42,15 +48,86 @@ def _first_line(message: str | None) -> str:
     return _clip(lines[0].rstrip()) if lines else ""
 
 
-def _event_line(event: EventSummary) -> str:
+_PYTEST_ID = re.compile(r"^(?:FAILED|ERROR) (.+?)(?: - |$)")
+_PADDING = re.compile(r"^(?:_ )+_$")
+
+
+def _pytest_ids(log_lines: Sequence[str]) -> list[str]:
+    """The ids that pytest prints in its `FAILED path::test - message` lines, in order."""
+    found = (_PYTEST_ID.match(line) for line in log_lines)
+    return [m.group(1).strip() for m in found if m]
+
+
+def _is_test(test_name: str, test_id: str) -> bool:
+    """Whether a pytest id (`dir/file.py::Class::test[p]`) names this event's test."""
+    tail = test_id.split("::", 1)[-1]
+    names = {tail, tail.replace("::", "."), tail.split("::")[-1]}
+    return test_name in names or test_name.split("[")[0] in {n.split("[")[0] for n in names}
+
+
+def _test_ids(events: Sequence[EventSummary], log_lines: Sequence[str]) -> dict[int, str]:
+    """The pytest id of each event that has one: index in `events` to id.
+
+    The FAILED lines come in the order of the failures, so each event takes the next id
+    that fits its test name. An event with no fitting id gets none: its test name stands alone.
+    """
+    ids = _pytest_ids(log_lines)
+    found: dict[int, str] = {}
+    at = 0
+    for index, event in enumerate(events):
+        if not event.test_name:
+            continue
+        for later in range(at, len(ids)):
+            if _is_test(event.test_name, ids[later]):
+                found[index] = ids[later]
+                at = later + 1
+                break
+    return found
+
+
+def _same_file(a: str, b: str) -> bool:
+    a, b = a.removeprefix("./"), b.removeprefix("./")
+    return a == b or a.endswith("/" + b) or b.endswith("/" + a)
+
+
+def _event_line(event: EventSummary, test_id: str | None = None) -> str:
+    """One line: the test id, the raise location when it is another file, and the message.
+
+    A test with no pytest id is named by its test name alone: a file and a test name that
+    do not belong together are never joined.
+    """
     if event.test_name:
-        place = event.test_name
-        if event.ref_file and "::" not in place:
-            place = f"{event.ref_file}::{place}"
+        place = test_id or event.test_name
+        home = place.split("::", 1)[0] if "::" in place else ""
+        if event.ref_file and not (home and _same_file(home, event.ref_file)):
+            line = f":{event.ref_line}" if event.ref_line else ""
+            place += f" ({event.ref_file}{line})"
     else:
         place = event.location() if event.ref_file else ""
     message = _first_line(event.message)
     return f"{place}: {message}" if place else message
+
+
+def _cause(event: EventSummary) -> tuple[str | None, int | None, str]:
+    """What makes two failures one cause: the same raise location and the same first message line.
+
+    Digits and values in the message count, so `x=1` and `x=2` are two causes: when in doubt,
+    two causes stay two.
+    """
+    return (event.ref_file, event.ref_line, _first_line(event.message))
+
+
+def _block(log_lines: Sequence[str], event: EventSummary) -> list[str]:
+    """The log lines of one failure, as the tool printed them (padding rows shortened)."""
+    start, end = event.log_line_start, event.log_line_end
+    if not start or not end:
+        return []
+    rows = [line.rstrip() for line in log_lines[max(start - 1, 0) : end]]
+    while rows and not rows[-1]:
+        rows.pop()
+    return [
+        line[:FILLER_COLUMNS] if _PADDING.match(line) else shorten_filler(line) for line in rows
+    ]
 
 
 def display_bytes() -> int:
@@ -157,10 +234,64 @@ def _details(result: RunResult, listed: Sequence[EventSummary], ref: str) -> lis
     return shown
 
 
+def _blocks(
+    log_lines: Sequence[str],
+    events: Sequence[EventSummary],
+    ids: Mapping[int, str],
+    ref: str,
+    room: int,
+) -> list[str]:
+    """One whole failure block for each different cause, as far as `room` bytes allow.
+
+    A block is the failure as the tool printed it (source lines, fixture values, `E` lines),
+    under a header with the test id and the number of failures with that cause. The first
+    block is always shown, cut at max(room, BLOCK_FLOOR) bytes if it is longer than that.
+    """
+    groups: dict[tuple[str | None, int | None, str], list[int]] = {}
+    for index, event in enumerate(events):
+        if event.test_name and event.log_line_start and event.log_line_end:
+            groups.setdefault(_cause(event), []).append(index)
+    out: list[str] = []
+    used = 0
+    shown = 0
+    for members in groups.values():
+        first = events[members[0]]
+        rows = _block(log_lines, first)
+        if not rows:
+            continue
+        count = len(members)
+        who = ids.get(members[0]) or first.test_name
+        chunk = [f"--- {count} failure{'s' if count > 1 else ''} with this cause, first: {who}"]
+        chunk += rows
+        size = sum(_size(line) + 1 for line in chunk)
+        if used + size > room:
+            if shown:
+                break
+            kept: list[str] = []
+            for line in chunk:
+                if sum(_size(k) + 1 for k in kept) + _size(line) + 1 > max(room, BLOCK_FLOOR):
+                    break
+                kept.append(line)
+            span = f"{first.log_line_start}-{first.log_line_end}"
+            chunk = [*kept, f"cut: blq output {ref} --lines {span} --max-bytes 0"]
+            size = sum(_size(line) + 1 for line in chunk)
+        out += chunk
+        used += size
+        shown += 1
+    if shown:
+        if shown < len(groups):
+            out.append(f"+{len(groups) - shown} more causes, each with a block of its own")
+        out.append(
+            f"block of another test: blq event {ref}:N (N from blq errors {ref}), "
+            f"then blq output {ref} --lines A-B (its Log lines)"
+        )
+    return out
+
+
 def run_report(
     result: RunResult,
     source_name: str,
-    limit: int,
+    limit: int | None,
     warnings: bool = False,
     mode: str = "auto",
 ) -> str:
@@ -168,6 +299,9 @@ def run_report(
 
     The last line is the status line with the run's ref, once. `auto` prints the
     log whole when it is short, and the highlights when it is not.
+
+    The highlights list every failure on one line, up to LINE_BYTES (or `limit` lines when
+    one is set), then one whole block for each different cause, up to REPORT_BYTES in all.
     """
     ref = f"{source_name}:{result.run_id}"
     errors = result.summary.get("errors", 0)
@@ -182,31 +316,61 @@ def run_report(
     if mode == "auto" and _size(log) <= display_bytes():
         return f"{log}{head}\n"
 
-    out: list[str] = []
-    files = Counter(e.ref_file for e in result.errors if e.ref_file)
-    out += [f"{name}: {count}" for name, count in files.most_common(20)]
-
+    log_lines = result.log.splitlines()
     listed: list[EventSummary] = list(result.errors)
     if warnings:
         listed += result.warnings
-    out += [_event_line(e) for e in listed[:limit]]
-    if len(listed) > limit:
+    ids = _test_ids(listed, log_lines)
+
+    out: list[str] = []
+    test_files = Counter(ids[i].split("::", 1)[0] for i in ids if "::" in ids[i])
+    if test_files:
+        # pytest: the file counted is the test file; the raise files follow
+        out += [f"{name}: {count} failed tests" for name, count in test_files.most_common(40)]
+        raised = Counter(e.ref_file for e in result.errors if e.test_name and e.ref_file)
+        out += [f"raised in {name}: {count}" for name, count in raised.most_common(40)]
+        elsewhere = Counter(e.ref_file for e in result.errors if e.ref_file and not e.test_name)
+        out += [f"{name}: {count}" for name, count in elsewhere.most_common(40)]
+    else:
+        files = Counter(e.ref_file for e in result.errors if e.ref_file)
+        out += [f"{name}: {count}" for name, count in files.most_common(40)]
+
+    shown = 0
+    used = 0
+    for index, event in enumerate(listed):
+        line = _event_line(event, ids.get(index))
+        if limit is not None and shown >= limit:
+            break
+        if limit is None and used + _size(line) + 1 > LINE_BYTES:
+            break
+        out.append(line)
+        used += _size(line) + 1
+        shown += 1
+    if shown < len(listed):
         verb = "events" if len(listed) > len(result.errors) else "errors"
         total = errors + warned if verb == "events" else errors
-        out.append(f"+{len(listed) - limit} more: blq {verb} {ref} -n {total}")
-    out += _details(result, listed[:limit], ref)
+        more = " --max-bytes 0" if limit is None else ""
+        out.append(f"+{len(listed) - shown} more: blq {verb} {ref} -n {total}{more}")
+    # `E` lines of events that are not tests (a test has its whole block below)
+    out += _details(result, [e for e in listed[:shown] if not e.test_name], ref)
 
     repeated = Counter(_first_line(e.message) for e in result.errors)
     out += [f"{count}x {message}" for message, count in repeated.most_common(5) if count > 1]
 
-    log_lines = result.log.splitlines()
     failed = result.exit_code != 0
     if failed:
         # What the parser did not list can hold the cause: show the end of the log,
         # unless each of those lines is an error already listed.
         tail = [line.rstrip() for line in log_lines[-TAIL_LINES:]]
         messages = [m for m in (_first_line(e.message) for e in listed) if m]
-        if not all(any(m in line for m in messages) for line in tail):
+        known = set(ids.values())
+
+        def covered(line: str) -> bool:
+            if line.startswith(("FAILED ", "ERROR ")):
+                return any(line[line.index(" ") + 1 :].startswith(i) for i in known)
+            return any(m in line for m in messages)
+
+        if not all(covered(line) for line in tail):
             out += [_clip(shorten_filler(line)) for line in tail]
     if last:
         out.append(last)
@@ -222,7 +386,10 @@ def run_report(
             continue
         seen.add(line)
         lines.append(line)
-    return "".join(f"{line}\n" for line in [*lines, head])
+
+    room = REPORT_BYTES - sum(_size(line) + 1 for line in [*lines, head])
+    blocks = _blocks(log_lines, listed, ids, ref, room)
+    return "".join(f"{line}\n" for line in [*lines, *blocks, head])
 
 
 def short_event(row: dict[str, Any]) -> dict[str, Any]:

@@ -886,6 +886,16 @@ def cmd_last(args: argparse.Namespace) -> None:
         sys.exit(1)
 
 
+#: Columns that make a row wide; `--json` drops them before it drops a row.
+WIDE_COLUMNS = ("environment", "log_content", "metadata")
+#: Exit code of a `--json` listing that had to leave rows out.
+JSON_CUT_EXIT = 3
+
+
+def _size_of(text: str) -> int:
+    return len(text.encode("utf-8", errors="replace"))
+
+
 def _print_events(
     args: argparse.Namespace,
     data: list[dict],
@@ -906,7 +916,11 @@ def _print_events(
         lines = format_errors(rows, output_format).splitlines()
         return "".join(f"{line.rstrip()}\n" for line in lines)
 
-    text, shown = fit_rows(render, data, getattr(args, "max_bytes", LISTING_BYTES))
+    max_bytes = getattr(args, "max_bytes", LISTING_BYTES)
+    if output_format == "json" and max_bytes and _size_of(render(data)) >= max_bytes:
+        # The wide columns go before any row does
+        data = [{k: v for k, v in row.items() if k not in WIDE_COLUMNS} for row in data]
+    text, shown = fit_rows(render, data, max_bytes)
     sys.stdout.write(text)
     note = ""
     if shown < len(data):
@@ -919,6 +933,14 @@ def _print_events(
         note = f"{shown} of {total} shown: blq {verb}{where} -n {total}"
     if note:
         print(note, file=sys.stderr if machine else sys.stdout)
+    if note and output_format == "json":
+        # JSON stays valid, and a cut is in the exit code: stderr alone can be closed
+        print(
+            f"blq: json cut: {total - shown} rows left out; run again with "
+            "--max-bytes 0 (and -n for more rows) to get them all",
+            file=sys.stderr,
+        )
+        sys.exit(JSON_CUT_EXIT)
 
 
 def cmd_events(args: argparse.Namespace) -> None:

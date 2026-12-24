@@ -146,6 +146,7 @@ ERRORS_COLUMNS = [
     Column("ref", "Ref", min_width=10, max_width=18, priority=0, truncate=False),
     Column("code", "Code", min_width=4, max_width=12, priority=2),
     Column("severity", "Sev", min_width=5, max_width=7, priority=1),
+    Column("test_name", "Test", min_width=8, max_width=30, priority=1),
     Column("location", "Location", min_width=15, max_width=30, priority=0, truncate_left=True),
     Column("message", "Message", min_width=15, max_width=50, priority=1),
 ]
@@ -569,10 +570,19 @@ def format_errors(
         new_row["code"] = code if code else ""
         processed.append(new_row)
 
+    # A column that is empty in every row (no code, no test name) tells the reader nothing.
+    columns = [c for c in ERRORS_COLUMNS if any(_filled(row.get(c.name)) for row in processed)]
+    columns = columns or ERRORS_COLUMNS
+
     if output_format == "markdown":
-        return format_markdown(processed, ERRORS_COLUMNS)
+        return format_markdown(processed, columns)
     else:
-        return format_table(processed, ERRORS_COLUMNS, max_width)
+        return format_table(processed, columns, max_width)
+
+
+def _filled(value: Any) -> bool:
+    # value != value: a NaN from pandas
+    return value is not None and value == value and value != ""
 
 
 def format_status(

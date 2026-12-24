@@ -308,7 +308,11 @@ def main() -> None:
         help="Include warnings in structured output",
     )
     p_run.add_argument(
-        "--error-limit", type=int, default=20, help="Max errors/warnings in output (default: 20)"
+        "--error-limit",
+        type=int,
+        default=None,
+        help="Max errors/warnings: in --json and --markdown output (default: 20); "
+        "in the piped report (default: all, up to a byte limit)",
     )
     p_run.add_argument(
         "--register",
@@ -404,7 +408,11 @@ def main() -> None:
         help="Include warnings in structured output",
     )
     p_exec.add_argument(
-        "--error-limit", type=int, default=20, help="Max errors/warnings in output (default: 20)"
+        "--error-limit",
+        type=int,
+        default=None,
+        help="Max errors/warnings: in --json and --markdown output (default: 20); "
+        "in the piped report (default: all, up to a byte limit)",
     )
     p_exec.add_argument(
         "--timeout",
