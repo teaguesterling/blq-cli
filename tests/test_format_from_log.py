@@ -106,3 +106,28 @@ def test_quoted_summary_line_loses_nothing(logs):
 def test_explicit_format_is_unchanged(logs):
     events, hint = _parse_run(logs["msg"], "pytest_text", "make test")
     assert (len(events), hint) == (FAILURES, "pytest_text")
+
+
+def _pytest_log(name):
+    return (
+        f"F{' ' * 72}[100%]\n{'=' * 35} FAILURES {'=' * 35}\n{'_' * 36} test_a {'_' * 36}\n\n"
+        f"    def test_a():\n>       assert 1 == 2\nE       assert 1 == 2\n\n{name}:2: AssertionError\n"
+        f"{'=' * 27} short test summary info {'=' * 28}\nFAILED {name}::test_a - assert 1 == 2\n"
+        "1 failed in 0.02s\n"
+    )
+
+
+RUFF = "second.py:1:8: F401 `os` imported but unused\nFound 1 error.\n"
+
+
+@pytest.mark.parametrize(
+    "log",
+    [
+        _pytest_log("test_a.py") + RUFF + _pytest_log("test_b.py"),  # between two runs
+        _pytest_log("test_a.py") + RUFF + "12 files checked in 0.10s\n",  # not a pytest result
+    ],
+)
+def test_what_runs_around_pytest_is_not_cut(log):
+    events, _ = _parse_run(log, "auto", "make all")
+    assert "second.py" in {e["ref_file"] for e in events}
+    assert sum(e["tool_name"] == "pytest" for e in events) == log.count("1 failed in")
