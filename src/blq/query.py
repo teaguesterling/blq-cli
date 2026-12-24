@@ -671,10 +671,12 @@ class LogStore:
     @classmethod
     def _find_lq_dir(cls) -> Path:
         """Find .bird directory in current or parent directories."""
+        from blq.ownership import is_ours
+
         cwd = Path.cwd()
         for p in [cwd, *list(cwd.parents)]:
             lq_path = p / LQ_DIR
-            if lq_path.exists():
+            if lq_path.exists() and is_ours(lq_path):
                 return lq_path
         raise FileNotFoundError(f"{LQ_DIR} directory not found. Run 'blq init' to initialize.")
 

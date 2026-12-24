@@ -18,6 +18,7 @@ from blq.commands.core import (
     PROJECTS_DIR,
     BlqConfig,
 )
+from blq.ownership import make_private_dir
 
 
 def get_sync_destination(destination: str | None = None) -> Path:
@@ -98,6 +99,8 @@ def cmd_sync(args: argparse.Namespace) -> None:
         return
 
     # Create destination directory structure
+    if destination.is_relative_to(GLOBAL_LQ_DIR):
+        make_private_dir(GLOBAL_LQ_DIR)
     target_path.parent.mkdir(parents=True, exist_ok=True)
 
     if args.hard:

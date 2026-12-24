@@ -129,21 +129,22 @@ class BlqStorage:
     def _find_lq_dir() -> Path:
         """Find .bird (or legacy .lq) directory by searching from cwd upward."""
         from blq.commands.core import BIRD_DIR, LEGACY_DIR
+        from blq.ownership import is_ours
 
         current = Path.cwd()
         while current != current.parent:
             bird_path = current / BIRD_DIR
-            if bird_path.exists():
+            if bird_path.exists() and is_ours(bird_path):
                 return bird_path
             legacy_path = current / LEGACY_DIR
-            if legacy_path.exists():
+            if legacy_path.exists() and is_ours(legacy_path):
                 return legacy_path
             current = current.parent
 
         # Check root
         for name in (BIRD_DIR, LEGACY_DIR):
             path = current / name
-            if path.exists():
+            if path.exists() and is_ours(path):
                 return path
 
         raise FileNotFoundError(f"{BIRD_DIR} directory not found. Run 'blq init' to initialize.")

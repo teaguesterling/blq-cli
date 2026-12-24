@@ -8,10 +8,10 @@ does not own, so a link to it stands in for a foreign `.bird/`.
 import argparse
 import os
 import stat
-import tomllib
 from pathlib import Path
 
 import pytest
+import tomllib
 
 from blq.commands.core import BlqConfig, get_lq_dir
 from blq.commands.init_cmd import cmd_init, create_private_workspace

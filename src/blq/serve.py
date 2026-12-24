@@ -3813,6 +3813,7 @@ def _clean_impl(
     try:
         # Find BIRD directory
         from blq.commands.core import BIRD_DIR, LEGACY_DIR
+        from blq.ownership import is_ours
 
         lq_dir = None
         # Search from the resolved workspace, not the server's cwd: this
@@ -3821,7 +3822,7 @@ def _clean_impl(
         current = Path(root) if root else Path.cwd()
         while current != current.parent:
             for dirname in (BIRD_DIR, LEGACY_DIR):
-                if (current / dirname).exists():
+                if (current / dirname).exists() and is_ours(current / dirname):
                     lq_dir = current / dirname
                     break
             if lq_dir:

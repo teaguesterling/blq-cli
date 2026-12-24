@@ -15,6 +15,7 @@ import duckdb
 
 from blq.bird import BirdStore, InvocationRecord
 from blq.commands.core import LOGS_DIR, BlqConfig
+from blq.ownership import make_private_dir
 
 
 def _parse_timestamp(ts_str: str | None) -> datetime:
@@ -94,6 +95,7 @@ def _migrate_parquet_to_bird(
 
     # Initialize BIRD store
     # Create blobs directory if needed
+    make_private_dir(lq_dir)
     (lq_dir / "blobs" / "content").mkdir(parents=True, exist_ok=True)
 
     # Ensure BIRD schema exists
