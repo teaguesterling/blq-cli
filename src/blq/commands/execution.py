@@ -126,6 +126,15 @@ _DRIVER_FORMATS = {
 }
 
 
+# pytest prints this line also with `-q`; duck_hunt's `auto` reads only the first 8 KB, so it
+# misses it in a long log, and it counts a failure twice or not at all.
+_PYTEST_SUMMARY = re.compile(r"^=+ short test summary info =+$", re.M)
+
+_PYTEST_START = re.compile(
+    r"^=+ (test session starts|FAILURES|ERRORS|short test summary info) =+$", re.M
+)
+_PYTEST_RESULT = re.compile(r"^(=+ )?(\d+ \w+|no tests ran)[^\n]* in [\d.]+s[^\n]*$", re.M)
+
 # Segments that only prepare or report; they run no tool whose output is parsed.
 _SETUP = {"cd", "export", "set", "source", ".", "mkdir", "echo", "true"}
 _SHELLS = {"sh", "bash", "dash", "zsh", "ksh", "eval"}  # they run more than one tool, hidden
@@ -156,7 +165,9 @@ def _single_tool(command: str) -> str | None:
     tools = [
         seg
         for seg in segments
-        if seg and seg[0] not in _SETUP and not all(re.fullmatch(r"\w+=.*", t) for t in seg)
+        if seg
+        and (seg[0] not in _SETUP or "|" in seg)
+        and not all(re.fullmatch(r"\w+=.*", t) for t in seg)
     ]
     if len(tools) != 1 or any(os.path.basename(t) in _SHELLS for t in tools[0]):
         return None
@@ -169,7 +180,8 @@ def _parse_run(output: str, format_hint: str, command: str) -> tuple[list[dict[s
     On `auto`, the command's tool names the format (duck_hunt's own auto guess reads only the
     first 8 KB, which misses the summary of a long pytest log), but only when the command runs
     one tool. A format that finds no event, a build driver and a command that runs two tools
-    leave the log to `auto`, as before.
+    leave the log to `auto`; then a pytest summary in the log still counts: `pytest_text` reads
+    the pytest failures, `auto` the events of any other tool.
     """
     if format_hint == "auto":
         tool = _single_tool(command)
@@ -178,7 +190,27 @@ def _parse_run(output: str, format_hint: str, command: str) -> tuple[list[dict[s
             events = parse_log_content(output, guess)
             if events:
                 return events, guess
+    if (
+        format_hint == "auto"
+        and "short test summary info" in output
+        and _PYTEST_SUMMARY.search(output)
+    ):
+        pytest_events = parse_log_content(output, "pytest_text")
+        if pytest_events:
+            rest = _without_pytest(output)
+            others = parse_log_content(rest, "auto") if rest.strip() else []
+            # make's `Error 1` only says that the failures above made the target fail.
+            others = [e for e in others if e.get("tool_name") != "make"]
+            return pytest_events + others, "pytest_text+auto" if others else "pytest_text"
     return parse_log_content(output, format_hint), format_hint
+
+
+def _without_pytest(output: str) -> str:
+    """The log without the pytest part: from its first header to its last result line."""
+    start = _PYTEST_START.search(output)
+    assert start  # the caller found the summary header, which is one of these
+    ends = list(_PYTEST_RESULT.finditer(output, start.start()))
+    return output[: start.start()] + (output[ends[-1].end() :] if ends else "")
 
 
 def _print_run_summary(
