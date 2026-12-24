@@ -7,6 +7,10 @@
 - `blq history` no longer crashes (`TypeError: object of type 'float' has no len()`) when some runs have a git commit or branch and some have none; `blq history --json` leaves out the key of a missing value (it printed `NaN`, or `"NaT"` for `completed_at`, before). `format_history` itself takes NaN/NaT as missing.
 - `blq run NAME` with an unknown name lists the registered commands (at most 10, one line of 60 characters each, then a count). `blq run` with no name lists them with one usage line, not the general help (exit 1 as before). With nothing registered it says so, and prints a `blq run -R ...` line only when the first word is a program on PATH.
 
+### Fixed — less disk write
+
+- Closing the store no longer rewrites it: new rows stay in the WAL (`blq.duckdb.wal`) and are folded in at 4 MB. `blq exec -- true` wrote 6.9 MB and now writes 32 KB. `blq clean --mode schema` and the MCP `clean` also remove the WAL.
+
 ### Fixed — a safe `.bird/` folder
 
 - A new `.bird/` has mode 0700, whatever the umask, from `blq init`, the MCP auto-init and the first `blq sync`. The mode of an existing folder is not changed.

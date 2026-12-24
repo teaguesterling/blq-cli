@@ -220,8 +220,10 @@ def _clean_schema(lq_dir: Path, confirm: bool) -> None:
         sys.exit(1)
 
     db_path = lq_dir / "blq.duckdb"
-    if db_path.exists():
-        db_path.unlink()
+    # The WAL holds rows that are not yet in the store; a WAL beside a new store
+    # would be replayed into it.
+    for stale in (db_path, db_path.with_name(db_path.name + ".wal")):
+        stale.unlink(missing_ok=True)
 
     # Clear blobs
     blobs_dir = lq_dir / "blobs"
