@@ -56,6 +56,7 @@ from blq.ext.pipeline import run_pipeline
 from blq.ext.slurm_executor import SlurmExecutor, memory_capped, srun_command
 from blq.ext.slurm_policy import decide_route, load_policy
 from blq.locks import LockHeldError, acquire_lock, release_lock
+from blq.output import COMMAND_COLUMN_WIDTH, one_line
 from blq.short import DISPLAY_MODES, resolve_display, run_report
 
 # Logger for lq status messages
@@ -1395,7 +1396,7 @@ def _print_registered(registered: dict[str, Any]) -> None:
     items = list(registered.items())
     print("Registered commands:", file=sys.stderr)
     for name, cmd in items[:_LIST_MAX]:
-        print(f"  {name}  {cmd.cmd}", file=sys.stderr)
+        print(f"  {name}  {one_line(cmd.cmd, COMMAND_COLUMN_WIDTH)}", file=sys.stderr)
     if len(items) > _LIST_MAX:
         print(f"  ... and {len(items) - _LIST_MAX} more (blq commands)", file=sys.stderr)
 

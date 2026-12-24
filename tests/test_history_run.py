@@ -85,7 +85,7 @@ def test_history_no_git_at_all(env):
     assert "NaN" not in r.stdout and "nan" not in r.stdout
 
 
-def test_format_history_missing_branch_and_commit():
+def test_format_history_nan_branch_and_commit():
     from blq.output import format_history
 
     rows = [
@@ -94,8 +94,8 @@ def test_format_history_missing_branch_and_commit():
             "tag": "t",
             "status": "completed",
             "git_commit": "abcdef0123",
-            "git_branch": None,
-            "git_dirty": None,
+            "git_branch": float("nan"),
+            "git_dirty": float("nan"),
             "exit_code": 0,
             "started_at": "2026-01-01",
         },
@@ -103,7 +103,7 @@ def test_format_history_missing_branch_and_commit():
             "run_id": 2,
             "tag": "t",
             "status": "completed",
-            "git_commit": None,
+            "git_commit": float("nan"),
             "git_branch": "main",
             "git_dirty": None,
             "exit_code": 0,
@@ -188,3 +188,17 @@ def test_run_unknown_name_not_a_program_does_not_suggest_failing_line(env):
     assert r.returncode == 1
     assert "blq run -R nosuchprog" not in r.stderr
     assert "blq run -R <" in r.stderr
+
+
+def test_run_list_is_one_short_safe_line(env):
+    path = env / "long"
+    path.mkdir()
+    _blq(path, "init")
+    cmd = "echo a\necho b \x1b[31mred " + "x" * 200
+    assert _blq(path, "commands", "register", "longone", cmd).returncode == 0
+    r = _blq(path, "run", "zzz")
+    assert r.returncode == 1
+    line = next(ln for ln in r.stderr.splitlines() if ln.strip().startswith("longone"))
+    assert "echo b" in line and "\x1b" not in r.stderr
+    assert len(line) <= 2 + len("longone") + 2 + 60
+    assert line.endswith("…")
