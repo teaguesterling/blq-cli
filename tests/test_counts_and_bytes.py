@@ -351,3 +351,51 @@ def test_single_tool_names_the_one_tool_or_nothing(command, tool):
     from blq.commands.execution import _single_tool
 
     assert _single_tool(command) == tool
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ruff check r.py;\npytest -q",
+        "ruff check r.py &&\npytest -q",
+        "ruff check r.py\n\npytest -q",
+        "ruff check r.py;pytest -q",
+        "ruff check r.py & pytest",
+        "ruff check r.py |& tee x; pytest",
+        "bash -lc 'ruff check; pytest'",
+        "bash -ec 'ruff check; pytest'",
+        "/bin/sh -c 'ruff check; pytest'",
+        "env X=1 bash -c 'ruff check; pytest'",
+        "X=1 bash -c 'ruff check; pytest'",
+        "timeout 60 sh -c 'ruff check; pytest'",
+        "uv run bash -c 'ruff check; pytest'",
+        "dash -c 'ruff; pytest'",
+        "ksh -c 'ruff; pytest'",
+        "eval 'ruff; pytest'",
+        "bash script.sh",
+    ],
+)
+def test_single_tool_gives_nothing_for_two_tools_and_for_shells(command):
+    from blq.commands.execution import _single_tool
+
+    assert _single_tool(command) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd x && pytest -q 2>&1",
+        "cd x && pytest -q 2>&1 | tail -5",
+        "FOO=1 pytest -q",
+        "export A=1; pytest",
+        "pytest -k 'a and b'",
+        "pytest -q; echo done",
+        "pytest -k 'x;y'",
+        "pytest &> log",
+        "pytest -q |\ntail -5",
+    ],
+)
+def test_single_tool_still_finds_one_tool(command):
+    from blq.commands.execution import _single_tool
+
+    assert _single_tool(command) is not None
