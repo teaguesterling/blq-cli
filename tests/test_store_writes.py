@@ -43,4 +43,3 @@ def test_rows_in_wal_are_visible_to_next_open(tmp_path):
     with BirdStore.open(lq_dir, read_only=True) as store:
         keys = {r[0] for r in store._conn.execute("SELECT key FROM blq_metadata").fetchall()}
     assert {"k1", "k2"} <= keys
-
