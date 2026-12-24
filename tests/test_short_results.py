@@ -270,8 +270,23 @@ def test_failed_test_is_named_by_an_id_that_can_be_run(project):
     done = blq(project, "exec", "--name", "t", "--display", "highlights", cmd)
 
     assert any(
-        line.startswith("test_thing.py::test_broken: ") for line in done.stdout.splitlines()
+        line.startswith("test_thing.py::test_broken - ") for line in done.stdout.splitlines()
     ), done.stdout
+    again = subprocess.run(  # the printed id runs that test
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "test_thing.py::test_broken",
+        ],
+        cwd=project,
+        capture_output=True,
+        text=True,
+    )
+    assert "1 failed" in again.stdout, again.stdout
 
 
 def test_output_that_finds_nothing_names_the_next_command(project):
