@@ -262,3 +262,73 @@ def test_raw_output_is_live(scripts):
 
     assert first == b"first\n"
     assert waited < 3.5  # the command runs 4 s more: the first line did not wait for it
+
+
+# ── review of #72: F1 (one tool only) and F2 (legacy line counts) ────
+
+
+@pytest.fixture
+def two_tools(project):
+    (project / "r.py").write_text("import os\n")  # ruff: one error (F401)
+    (project / "test_f.py").write_text(
+        "".join(f"def test_f{i}():\n    assert {i} == {i + 1}\n" for i in range(3))
+    )
+    return project
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ruff check --select F r.py; {py} test_f.py",
+        "ruff check --select F r.py && {py} test_f.py || true",
+        "ruff check --select F r.py\n{py} test_f.py",
+        'sh -c "ruff check --select F r.py; {py} test_f.py"',
+        "(ruff check --select F r.py; {py} test_f.py)",
+        "echo $(ruff check --select F r.py; {py} test_f.py | tail -n 100)",
+    ],
+)
+def test_a_command_with_two_tools_gets_the_events_main_gets(two_tools, command):
+    command = command.format(py=PYTEST)
+    plain = subprocess.run(
+        command,
+        shell=True,
+        cwd=two_tools,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    ).stdout
+    events = parse_log_content(plain, "auto")
+    done = blq(two_tools, "exec", "--name", "t", "--json", "--error-limit", "500", command)
+
+    shown = {(e["ref_file"], e["message"]) for e in json.loads(done.stdout)["errors"]}
+    assert shown == {(e["ref_file"], e["message"]) for e in events if e["severity"] == "error"}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd x && {py} test_plain.py",
+        "export A=1; mkdir -p x; cd x; {py} test_plain.py",
+        "echo start && {py} test_plain.py",
+        "A=1 {py} test_plain.py | tail -n 100000",
+    ],
+)
+def test_a_command_with_one_tool_and_setup_steps_is_still_found(project, command):
+    done = blq(project, "exec", "--name", "t", command.format(py=PYTEST))
+
+    assert counts(done)[0] == FAILURES
+
+
+def test_the_legacy_log_counts_lines_not_chunks(project):
+    blq(project, "init", "--parquet")
+    done = blq(
+        project,
+        "exec",
+        "--json",
+        "-q",
+        "sh -c \"printf 'a\\nb'; printf 'cde\\nf\\n'; sleep 0.3; printf 'g'\"",
+    )
+
+    stats = json.loads(done.stdout)["output_stats"]
+    assert stats["lines"] == 4
+    assert stats["tail"] == ["a", "bcde", "f", "g"]
