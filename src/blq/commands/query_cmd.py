@@ -12,9 +12,9 @@ import sys
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import duckdb
-import pandas as pd  # type: ignore[import-untyped]
 
 from blq.commands.core import (
     BlqConfig,
@@ -24,6 +24,9 @@ from blq.commands.core import (
 from blq.query import LogQuery
 from blq.short import EVENT_COLUMNS, LISTING_BYTES, fit_rows
 from blq.storage import BlqStorage
+
+if TYPE_CHECKING:  # pandas is slow to import; only annotations need it here
+    import pandas as pd  # type: ignore[import-untyped]
 
 
 def format_query_output(

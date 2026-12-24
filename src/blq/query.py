@@ -31,10 +31,12 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import duckdb
-import pandas as pd  # type: ignore[import-untyped]
+
+if TYPE_CHECKING:  # pandas is slow to import; only annotations need it here
+    import pandas as pd  # type: ignore[import-untyped]
 
 # Must match blq.commands.core.BIRD_DIR (not imported to avoid circular import)
 LQ_DIR = ".bird"

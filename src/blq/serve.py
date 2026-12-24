@@ -51,7 +51,6 @@ if sys.version_info >= (3, 12):
 else:
     from typing_extensions import TypedDict
 
-import pandas as pd  # type: ignore[import-untyped]
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
@@ -178,9 +177,16 @@ def _check_tool_enabled(tool_name: str) -> None:
         )
 
 
+def _isna(value: Any) -> Any:
+    """pandas.isna, imported on first use: pandas is slow to import."""
+    import pandas as pd  # type: ignore[import-untyped]
+
+    return pd.isna(value)
+
+
 def _to_json_safe(value: Any) -> Any:
     """Convert pandas NA/NaT values to None and UUID to string for JSON serialization."""
-    if pd.isna(value):
+    if _isna(value):
         return None
     # Handle UUID objects
     if hasattr(value, "hex") and hasattr(value, "int"):
@@ -190,7 +196,7 @@ def _to_json_safe(value: Any) -> Any:
 
 def _safe_int(value: Any) -> int | None:
     """Safely convert a value to int, returning None for NA/null values."""
-    if pd.isna(value):
+    if _isna(value):
         return None
     try:
         return int(value)
@@ -2268,7 +2274,7 @@ def _info_impl(ref: str, *, root: str | None) -> dict[str, Any]:
             "arch": _to_json_safe(row.get("arch")),
             "git_branch": _to_json_safe(row.get("git_branch")),
             "git_commit": _to_json_safe(row.get("git_commit")),
-            "git_dirty": bool(row.get("git_dirty")) if not pd.isna(row.get("git_dirty")) else None,
+            "git_dirty": bool(row.get("git_dirty")) if not _isna(row.get("git_dirty")) else None,
             "outputs": outputs,
         }
         # Include extension data if present in the invocation record
