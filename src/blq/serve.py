@@ -3911,8 +3911,8 @@ def _clean_impl(
         elif mode == "schema":
             # Recreate database with fresh schema
             db_path = lq_dir / "blq.duckdb"
-            if db_path.exists():
-                db_path.unlink()
+            for stale in (db_path, db_path.with_name(db_path.name + ".wal")):
+                stale.unlink(missing_ok=True)
 
             # Clear blobs
             blobs_dir = lq_dir / "blobs"
