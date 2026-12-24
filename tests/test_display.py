@@ -163,7 +163,9 @@ def test_auto_through_a_pipe_goes_to_highlights_over_the_limit(project):
 
     assert done.returncode == 1
     assert "60 failed in" in done.stdout
-    assert len(done.stdout.encode()) < 4000
+    # the report limit is 12,000 bytes, and a report is far shorter than its log
+    assert len(done.stdout.encode()) <= 12000
+    assert len(done.stdout.encode()) < len(plain(project, f"{PYTEST} test_many.py").stdout.encode())
     assert HEAD.match(done.stdout.splitlines()[-1])
 
 
@@ -259,7 +261,12 @@ def test_highlights_hold_the_failure_detail_lines(project):
     assert "E       assert (1 + 1) == 3" in lines
     assert any(re.match(r"^1 failed in [\d.]+s$", line) for line in lines)
     assert lines[-1].startswith("FAIL exit=1 ")
-    assert len(lines) == len(set(lines)), "a line appears twice"
+    # the list is unique; a block is verbatim, so its blank and rule lines may repeat
+    listed = lines[: next(i for i, line in enumerate(lines) if line.startswith("--- "))]
+    assert len(listed) == len(set(listed)), "a line appears twice"
+    assert len([line for line in lines if line.startswith("--- ")]) == len(
+        {line for line in lines if line.startswith("--- ")}
+    ), "a block is printed twice"
 
 
 def test_highlights_cut_the_details_at_a_limit_and_name_the_rest(project):
@@ -269,8 +276,12 @@ def test_highlights_cut_the_details_at_a_limit_and_name_the_rest(project):
     assert "E       AssertionError: value 0 mismatch" in text
     assert "60 failed in" in text
     assert "blq output t:1" in text
-    assert len(text.encode()) < 4000
-    assert len(text.splitlines()) == len(set(text.splitlines()))
+    assert len(text.encode()) <= 12000
+    assert len(text.encode()) < len(plain(project, f"{PYTEST} test_many.py").stdout.encode())
+    headers = [line for line in text.splitlines() if line.startswith("--- ")]
+    assert len(headers) == len(set(headers)), "a block is printed twice"
+    listed = text.splitlines()[: text.splitlines().index(headers[0])]
+    assert len(listed) == len(set(listed))
 
 
 def test_highlights_of_a_failing_make_keep_its_error_and_ref_last(project):
