@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed — faster start
+
+- `blq exec`, `blq run` and `blq --version` no longer import pandas; it loads only when a command uses data frames.
+
 ### Changed — short results on the command line
 
 - **Breaking for scripts, piped `exec` and `run`:** `--display raw|highlights|summary|auto`

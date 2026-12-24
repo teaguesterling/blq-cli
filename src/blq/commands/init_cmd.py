@@ -15,8 +15,6 @@ import sys
 from importlib import resources
 from pathlib import Path
 
-import yaml  # type: ignore[import-untyped]
-
 from blq.bird import BirdStore
 from blq.commands.core import (
     COMMANDS_FILE,
@@ -296,6 +294,8 @@ def _parse_github_workflows(cwd: Path) -> list[tuple[str, str, str, str]]:
             if _contains_blq_reference(content):
                 print(f"  Note: Skipping {workflow_file.name} (uses lq)")
                 continue
+
+            import yaml  # type: ignore[import-untyped]  # slow to import; used here only
 
             data = yaml.safe_load(content)
             if not data or "jobs" not in data:
