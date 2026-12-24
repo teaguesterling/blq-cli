@@ -398,6 +398,26 @@ def test_a_report_that_would_be_larger_than_the_log_prints_the_log(tmp_path):
     assert "=== FAILURES" in done.stdout  # the log itself, not a report of it
 
 
+def test_a_printed_id_runs_with_pytest_when_the_line_has_no_raise_location(tmp_path):
+    """An assert in the test's own file prints `ID - message`: the id never ends with `:`."""
+    path = make_project(tmp_path, "own")
+    body = "".join(
+        f"def test_{n}():\n    value = {n}\n    assert value == -1\n\n\n" for n in range(30)
+    )
+    (path / "tests" / "test_own.py").write_text(body)
+
+    done = run_tests(path)
+    ids = [line.split(" ")[0] for line in done.stdout.splitlines()]
+    ids = [i for i in ids if re.match(r"tests/test_own\.py::test_\d+:?$", i)]
+
+    assert len(ids) == 30, done.stdout
+    assert not any(i.endswith(":") for i in ids), ids
+    again = subprocess.run(
+        [*PYTEST.split(), *ids[:3]], cwd=path, capture_output=True, text=True, env=os.environ
+    )
+    assert "3 failed" in again.stdout, again.stdout  # the ids select their tests
+
+
 # ── 7: the other modes are unchanged ─────────────────────────────────
 
 

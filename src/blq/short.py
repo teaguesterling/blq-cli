@@ -96,16 +96,19 @@ def _event_line(event: EventSummary, test_id: str | None = None) -> str:
     A test with no pytest id is named by its test name alone: a file and a test name that
     do not belong together are never joined.
     """
+    separator = ": "
     if event.test_name:
         place = test_id or event.test_name
         home = place.split("::", 1)[0] if "::" in place else ""
         if event.ref_file and not (home and _same_file(home, event.ref_file)):
             line = f":{event.ref_line}" if event.ref_line else ""
             place += f" ({event.ref_file}{line})"
+        else:
+            separator = " - "  # as pytest does: an id that ends with `:` cannot be run
     else:
         place = event.location() if event.ref_file else ""
     message = _first_line(event.message)
-    return f"{place}: {message}" if place else message
+    return f"{place}{separator}{message}" if place else message
 
 
 def _cause(event: EventSummary, test_id: str | None) -> tuple[str | None, int | None, str]:
