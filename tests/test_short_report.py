@@ -350,3 +350,33 @@ def test_summary_and_raw_and_the_last_line_are_unchanged(forty):
     assert len(summary.stdout.splitlines()) == 2
     assert summary.stdout.splitlines()[-1].startswith("FAIL exit=1 errors=40 warnings=0 ref=t:")
     assert "=== FAILURES" in raw.stdout and "--- " not in raw.stdout
+
+
+# ── what counts as one cause ─────────────────────────────────────────
+
+
+def test_failures_that_differ_only_in_a_number_are_one_cause(tmp_path):
+    path = make_project(tmp_path, "numbers")
+    (path / "tests" / "test_many.py").write_text(
+        "".join(
+            f"def test_f{i}():\n    assert {i} == {i + 1}, 'value {i} mismatch'\n"
+            for i in range(60)
+        )
+    )
+
+    done = run_tests(path)
+
+    assert done.stdout.count("--- ") == 1, done.stdout
+    assert "60 failures" in done.stdout
+
+
+def test_failures_that_differ_in_a_name_stay_two_causes(tmp_path):
+    path = make_project(tmp_path, "names")
+    (path / "tests" / "test_two.py").write_text(
+        "def test_a():\n    assert 1 == 2, 'bad alpha'\n\n\n"
+        "def test_b():\n    assert 1 == 2, 'bad beta'\n"
+    )
+
+    done = run_tests(path)
+
+    assert done.stdout.count("--- ") == 2
