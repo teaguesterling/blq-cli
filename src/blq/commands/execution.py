@@ -54,7 +54,7 @@ from blq.ext.discovery import load_extensions, order_extensions
 from blq.ext.local_executor import LocalExecutor
 from blq.ext.pipeline import run_pipeline
 from blq.ext.slurm_executor import SlurmExecutor, memory_capped, srun_command
-from blq.ext.slurm_policy import decide_route, load_policy
+from blq.ext.slurm_policy import decide_route, load_policy, route_line
 from blq.locks import LockHeldError, acquire_lock, release_lock
 from blq.output import COMMAND_COLUMN_WIDTH, one_line
 from blq.short import DISPLAY_MODES, resolve_display, run_report
@@ -567,12 +567,14 @@ def _execute_with_live_output(
         # Create executor with live output path
         executor: Executor
         policy = load_policy()
+        route = decide_route(policy, cmd_spec.cwd, slurm, {**os.environ, **cmd_spec.env})
+        if announce or not quiet:
+            print(route_line(route), file=sys.stderr)
         if policy is None:
             executor = LocalExecutor(
                 quiet=quiet, live_output_path=live_output_path, columns=columns
             )
         else:
-            route = decide_route(policy, cmd_spec.cwd, slurm, {**os.environ, **cmd_spec.env})
             executor = SlurmExecutor(
                 route, policy, quiet=quiet, live_output_path=live_output_path, columns=columns
             )
