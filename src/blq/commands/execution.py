@@ -569,7 +569,9 @@ def _execute_with_live_output(
         policy = load_policy()
         route = decide_route(policy, cmd_spec.cwd, slurm, {**os.environ, **cmd_spec.env})
         if announce or not quiet:
-            print(route_line(route), file=sys.stderr)
+            # No policy file: the Slurm feature is not set up, so the line does not name it
+            line = "route: local (no routing policy)" if policy is None else route_line(route)
+            print(line, file=sys.stderr)
         if policy is None:
             executor = LocalExecutor(
                 quiet=quiet, live_output_path=live_output_path, columns=columns

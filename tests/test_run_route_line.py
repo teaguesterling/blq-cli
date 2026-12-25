@@ -45,7 +45,7 @@ def test_run_with_no_slurm_config_says_it_ran_locally(tmp_path):
 
     done = run_exec(project, home, "--", "echo", "hi")
 
-    assert "route: local (no Slurm policy)" in done.stderr.splitlines(), done.stderr
+    assert "route: local (no routing policy)" in done.stderr.splitlines(), done.stderr
 
 
 def test_run_outside_the_slurm_roots_says_so(tmp_path):
