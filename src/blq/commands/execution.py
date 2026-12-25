@@ -601,6 +601,9 @@ def _execute_with_live_output(
         except (KeyboardInterrupt, SystemExit) as stop:
             if announcer:
                 announcer.cancel()
+            if show_route and route.kind != "local":
+                taken = executor.taken if isinstance(executor, SlurmExecutor) else route
+                print(route_text(taken), file=sys.stderr)
             if announce:
                 code = 130 if isinstance(stop, KeyboardInterrupt) else stop.code
                 sys.stdout.write(f"KILLED exit={code} ref={ref} log: blq output {ref}\n")

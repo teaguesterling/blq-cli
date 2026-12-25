@@ -28,7 +28,7 @@ DETAIL_BYTES = 2_000
 #: The failure lines get LINE_BYTES of it; the blocks get what is left.
 REPORT_BYTES = 12_000
 LINE_BYTES = 7_000
-#: The list of root causes, with the tests under each, at the top of the report.
+#: The list of distinct errors, with the tests under each, at the top of the report.
 CAUSE_BYTES = 2_000
 #: A first block is never cut below this size, so one cause is always whole when it can be.
 BLOCK_FLOOR = 3_000
@@ -204,21 +204,27 @@ def _groups(
 def _causes(
     log_lines: Sequence[str], events: Sequence[EventSummary], ids: Mapping[int, str]
 ) -> list[str]:
-    """The count of root causes, then one line per cause: its tests and, for setup, its fixture.
+    """The count of distinct errors, then one line per error: its tests and, for setup, its fixture.
 
+    Errors are grouped by their text, so one cause can give several errors.
     At most about CAUSE_BYTES in all; a cut list of tests ends with the number left out.
     """
     groups = _groups(events, ids)
     if not groups:
         return []
     total = sum(len(m) for m in groups.values())
-    noun = "root cause" if len(groups) == 1 else "root causes"
-    out = [f"{len(groups)} {noun}, {total} failed tests"]
+    if len(groups) == 1:
+        out = [f"1 distinct error, {total} failed tests"]
+    else:
+        out = [
+            f"{len(groups)} distinct errors, {total} failed tests "
+            "(one cause can give several errors)"
+        ]
     per_cause = max(CAUSE_BYTES // len(groups), 160)
     used = 0
     for number, members in enumerate(groups.values(), 1):
         if used >= CAUSE_BYTES:
-            out.append(f"+{len(groups) - number + 1} more causes: blq errors")
+            out.append(f"+{len(groups) - number + 1} more errors: blq errors")
             break
         count = len(members)
         fixtures: list[str] = []
@@ -226,7 +232,7 @@ def _causes(
             name = _fixture(log_lines, events, events[i])
             if name and name not in fixtures:
                 fixtures.append(name)
-        head = f"cause {number} ({count} test{'s' if count > 1 else ''}): "
+        head = f"error {number} ({count} test{'s' if count > 1 else ''}): "
         head += _clip(_first_line(events[members[0]].message), 80)
         if fixtures:
             head += f" [fixture {', '.join(fixtures[:3])}{', ...' if len(fixtures) > 3 else ''}]"
