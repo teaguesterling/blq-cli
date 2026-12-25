@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed — the first output of a failing run states the causes
+
+- The `blq run` / `blq exec` failure report now starts with `N root causes, M failed tests`, then one line for each cause: its message, the failing tests under it (cut with `+K more`), and for a pytest setup error the fixture. About 2,000 bytes at most; the 12,000-byte cap, the full failure list and the single status line are unchanged. An agent no longer needs `blq errors` or a filtered re-run to count the causes.
+
 ### Fixed — setup-error block of a test name in two files
 
 - The report block of a pytest setup error showed the section of another test when two files had a test of the same name (pytest's `ERROR at setup of <name>` has no file). The n-th setup error with a name now gets the n-th section with that name; if the counts differ, no section is shown and the summary line is used.

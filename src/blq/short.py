@@ -28,6 +28,8 @@ DETAIL_BYTES = 2_000
 #: The failure lines get LINE_BYTES of it; the blocks get what is left.
 REPORT_BYTES = 12_000
 LINE_BYTES = 7_000
+#: The list of root causes, with the tests under each, at the top of the report.
+CAUSE_BYTES = 2_000
 #: A first block is never cut below this size, so one cause is always whole when it can be.
 BLOCK_FLOOR = 3_000
 DISPLAY_MODES = ("raw", "highlights", "summary", "auto")
@@ -169,6 +171,76 @@ def _setup_section(
     return [row.rstrip() for row in log_lines[index:end]]
 
 
+_FIXTURE = re.compile(r"^\s*def (\w+)\(|fixture '(\w+)' not found")
+
+
+def _fixture(log_lines: Sequence[str], events: Sequence[EventSummary], event: EventSummary) -> str:
+    """The fixture of a setup error: the `def` of the section's fixture, or the missing name."""
+    if not _is_setup_error(log_lines, event):
+        return ""
+    for row in _setup_section(log_lines, events, event):
+        found = _FIXTURE.search(row)
+        if found:
+            return found.group(1) or found.group(2)
+    return ""
+
+
+def _groups(
+    events: Sequence[EventSummary], ids: Mapping[int, str]
+) -> dict[tuple[str | None, int | None, str], list[int]]:
+    """Failed tests by cause, in order of first appearance."""
+    groups: dict[tuple[str | None, int | None, str], list[int]] = {}
+    for index, event in enumerate(events):
+        if event.test_name and event.log_line_start and event.log_line_end:
+            groups.setdefault(_cause(event, ids.get(index)), []).append(index)
+    return groups
+
+
+def _causes(
+    log_lines: Sequence[str], events: Sequence[EventSummary], ids: Mapping[int, str]
+) -> list[str]:
+    """The count of root causes, then a line for each: its tests and, for a setup error, its fixture.
+
+    At most about CAUSE_BYTES in all; a cut list of tests ends with the number left out.
+    """
+    groups = _groups(events, ids)
+    if not groups:
+        return []
+    total = sum(len(m) for m in groups.values())
+    noun = "root cause" if len(groups) == 1 else "root causes"
+    out = [f"{len(groups)} {noun}, {total} failed tests"]
+    per_cause = max(CAUSE_BYTES // len(groups), 160)
+    used = 0
+    for number, members in enumerate(groups.values(), 1):
+        if used >= CAUSE_BYTES:
+            out.append(f"+{len(groups) - number + 1} more causes: blq errors")
+            break
+        count = len(members)
+        fixtures: list[str] = []
+        for i in members:
+            name = _fixture(log_lines, events, events[i])
+            if name and name not in fixtures:
+                fixtures.append(name)
+        head = f"cause {number} ({count} test{'s' if count > 1 else ''}): "
+        head += _clip(_first_line(events[members[0]].message), 80)
+        if fixtures:
+            head += f" [fixture {', '.join(fixtures[:3])}{', ...' if len(fixtures) > 3 else ''}]"
+        names: list[str] = []
+        size = _size(head) + 2
+        for i in members:
+            name = ids.get(i) or events[i].test_name or ""
+            if size + _size(name) + 2 > per_cause and names:
+                break
+            names.append(name)
+            size += _size(name) + 2
+        line = f"{head}: {', '.join(names)}"
+        if len(names) < count:
+            line += f", +{count - len(names)} more"
+        out.append(line)
+        used += _size(line) + 1
+    return out
+
+
 def _block(
     log_lines: Sequence[str], events: Sequence[EventSummary], event: EventSummary
 ) -> list[str]:
@@ -305,10 +377,7 @@ def _blocks(
     under a header with the test id and the number of failures with that cause. The first
     block is always shown, cut at max(room, BLOCK_FLOOR) bytes if it is longer than that.
     """
-    groups: dict[tuple[str | None, int | None, str], list[int]] = {}
-    for index, event in enumerate(events):
-        if event.test_name and event.log_line_start and event.log_line_end:
-            groups.setdefault(_cause(event, ids.get(index)), []).append(index)
+    groups = _groups(events, ids)
     out: list[str] = []
     used = 0
     shown = 0
@@ -380,7 +449,7 @@ def run_report(
         listed += result.warnings
     ids = _test_ids(listed, log_lines)
 
-    out: list[str] = []
+    out: list[str] = _causes(log_lines, listed, ids)
     test_files = Counter(ids[i].split("::", 1)[0] for i in ids if "::" in ids[i])
     if test_files:
         # pytest: the file counted is the test file; the raise files follow
