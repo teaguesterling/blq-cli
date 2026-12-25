@@ -1,0 +1,60 @@
+"""The first output of a failing run answers: how many root causes, which tests under each,
+and which fixture for a setup error. The 2026-12-24 retest measured task s2 (many failures)
+at 1.13 x the plain cost because agents re-read the store after the first output."""
+
+import re
+
+import pytest
+from .test_short_report import forty, make_project, run_tests  # noqa: F401
+
+
+def cause_lines(out):
+    return [ln for ln in out.splitlines() if re.match(r"cause \d+ \(\d+ tests?\)", ln)]
+
+
+def test_first_output_counts_root_causes_and_names_the_tests_under_each(forty):
+    done = run_tests(forty)
+
+    assert "6 root causes, 40 failed tests" in done.stdout.splitlines(), done.stdout
+    lines = cause_lines(done.stdout)
+    assert len(lines) == 6, done.stdout
+    # CAUSES[n % 6] with n counted over test_case_<file>_<t>: test_case_0_0 is cause 0
+    first = next(ln for ln in lines if "test_case_0_0" in ln)
+    assert first.startswith("cause 1 (7 tests)") or first.startswith("cause 1 (6 tests)")
+    for n in range(40):
+        f, t = divmod(n, 4)
+        assert sum(f"test_case_{f}_{t}" in ln for ln in lines) <= 1
+
+
+def test_the_cause_list_stays_inside_the_report_cap(many2):
+    done = run_tests(many2)
+
+    assert "1 root cause, 600 failed tests" in done.stdout.splitlines(), done.stdout
+    assert len(done.stdout.encode()) <= 12_000
+
+
+def test_a_setup_error_names_its_fixture(tmp_path):
+    path = make_project(tmp_path, "setupfx")
+    fixtures = "import pytest\n\n\n" + "".join(
+        f"@pytest.fixture\ndef fix_{n}():\n    raise RuntimeError('fixture broke')\n\n\n"
+        for n in range(30)
+    )
+    (path / "conftest.py").write_text("import sys\nsys.path.insert(0, '.')\n" + fixtures)
+    (path / "tests" / "test_setup.py").write_text(
+        "".join(f"def test_{n}(fix_{n}):\n    pass\n\n\n" for n in range(30))
+    )
+
+    done = run_tests(path)
+
+    assert "30 root causes" in done.stdout or "1 root cause" in done.stdout
+    assert re.search(r"fixture fix_0\b", done.stdout), done.stdout
+
+
+@pytest.fixture
+def many2(tmp_path):
+    path = make_project(tmp_path, "many2")
+    body = "from lib import *\n\n\n"
+    for t in range(600):
+        body += f"def test_c{t}():\n    amount = {t}\n    month_day(2, 31)\n\n\n"
+    (path / "tests" / "test_big.py").write_text(body)
+    return path
