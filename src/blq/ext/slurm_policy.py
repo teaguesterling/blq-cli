@@ -44,6 +44,14 @@ class Route:
     warn: bool = False
 
 
+def route_line(route: Route) -> str:
+    """The one line that says where a run went."""
+    if route.kind == "slurm" and route.resources is not None:
+        r = route.resources
+        return f"route: slurm partition={r.partition} cpus={r.cpus} mem={r.mem}"
+    return f"route: local ({route.reason})"
+
+
 def load_policy(path: Path | None = None) -> SlurmPolicy | None:
     """Load the policy file. Return None if absent, disabled, or invalid."""
     path = (path or DEFAULT_POLICY_PATH).expanduser()

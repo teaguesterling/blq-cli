@@ -54,7 +54,7 @@ from blq.ext.discovery import load_extensions, order_extensions
 from blq.ext.local_executor import LocalExecutor
 from blq.ext.pipeline import run_pipeline
 from blq.ext.slurm_executor import SlurmExecutor, memory_capped, srun_command
-from blq.ext.slurm_policy import decide_route, load_policy
+from blq.ext.slurm_policy import Route, decide_route, load_policy, route_line
 from blq.locks import LockHeldError, acquire_lock, release_lock
 from blq.output import COMMAND_COLUMN_WIDTH, one_line
 from blq.short import DISPLAY_MODES, resolve_display, run_report
@@ -567,12 +567,22 @@ def _execute_with_live_output(
         # Create executor with live output path
         executor: Executor
         policy = load_policy()
+        route = decide_route(policy, cmd_spec.cwd, slurm, {**os.environ, **cmd_spec.env})
+        show_route = announce or not quiet
+
+        def route_text(taken: Route) -> str:
+            # No policy file: the Slurm feature is not set up, so the line does not name it
+            return "route: local (no routing policy)" if policy is None else route_line(taken)
+
+        # A local route is known now; a Slurm route can still fall back, so it is printed
+        # after the run, from the route the executor took.
+        if show_route and route.kind == "local":
+            print(route_text(route), file=sys.stderr)
         if policy is None:
             executor = LocalExecutor(
                 quiet=quiet, live_output_path=live_output_path, columns=columns
             )
         else:
-            route = decide_route(policy, cmd_spec.cwd, slurm, {**os.environ, **cmd_spec.env})
             executor = SlurmExecutor(
                 route, policy, quiet=quiet, live_output_path=live_output_path, columns=columns
             )
@@ -591,6 +601,9 @@ def _execute_with_live_output(
         except (KeyboardInterrupt, SystemExit) as stop:
             if announcer:
                 announcer.cancel()
+            if show_route and route.kind != "local":
+                taken = executor.taken if isinstance(executor, SlurmExecutor) else route
+                print(route_text(taken), file=sys.stderr)
             if announce:
                 code = 130 if isinstance(stop, KeyboardInterrupt) else stop.code
                 sys.stdout.write(f"KILLED exit={code} ref={ref} log: blq output {ref}\n")
@@ -599,6 +612,9 @@ def _execute_with_live_output(
 
         if announcer:
             announcer.cancel()
+        if show_route and route.kind != "local":
+            taken = executor.taken if isinstance(executor, SlurmExecutor) else route
+            print(route_text(taken), file=sys.stderr)
 
         # Update PID in live metadata (filesystem) and DB
         if exec_result.pid is not None:
@@ -1297,9 +1313,11 @@ def _route_no_capture(command: str, slurm: bool | dict[str, Any] | None) -> str:
     """Return `command`, wrapped in `srun` if the Slurm route says so."""
     policy = load_policy()
     if policy is None:
+        print("route: local (no routing policy)", file=sys.stderr)
         return command
     cwd = Path.cwd()
     route = decide_route(policy, cwd, slurm, os.environ)
+    print(route_line(route), file=sys.stderr)
     if route.kind == "slurm" and route.resources is not None:
         return srun_command(command, cwd, route.resources, uuid.uuid4().hex, None)
     if route.warn:
@@ -1402,7 +1420,10 @@ def _print_registered(registered: dict[str, Any]) -> None:
     items = list(registered.items())
     print("Registered commands:", file=sys.stderr)
     for name, cmd in items[:_LIST_MAX]:
-        print(f"  {name}  {one_line(cmd.cmd, COMMAND_COLUMN_WIDTH)}", file=sys.stderr)
+        print(
+            f"  {one_line(name, COMMAND_COLUMN_WIDTH)}  {one_line(cmd.cmd, COMMAND_COLUMN_WIDTH)}",
+            file=sys.stderr,
+        )
     if len(items) > _LIST_MAX:
         print(f"  ... and {len(items) - _LIST_MAX} more (blq commands)", file=sys.stderr)
 
@@ -1521,7 +1542,7 @@ def cmd_run(args: argparse.Namespace) -> None:
 
     elif getattr(args, "register", False):
         # --register flag: register this command and run it
-        cmd_str = " ".join(args.command)
+        cmd_str = args.command[0] if len(args.command) == 1 else shlex.join(args.command)
         registered_commands[cmd_name] = RegisteredCommand(
             name=cmd_name,
             cmd=cmd_str,

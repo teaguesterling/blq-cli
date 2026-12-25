@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Fixed — `blq run` list and `-R` (follow-ups of #78)
+
+- The registered name in the `blq run` list is cut to one printable line like the command beside it.
+- `blq run -R echo 'a b' /x` registers `echo 'a b' /x` (`shlex.join`); it registered `echo a b /x` before. One argument (`-R "make test"`) is kept as typed.
+
+### Added — `blq run` says where the run went
+
+- `blq run` and `blq exec` print one line on stderr: `route: slurm partition=P cpus=C mem=M`, or `route: local (reason)` (no routing policy file, directory outside the Slurm roots, command opted out, already inside a job, queue down). Before, a run outside the Slurm roots ran locally and said nothing. The line states the route the run took: when `srun` cannot reach the controller and blq runs the command locally, it prints `route: local (Slurm controller unreachable)`, after the run, and no `route: slurm` line. A Slurm run prints its line after the run too, and also when the run is interrupted. `blq run --no-capture` prints the line as well. The Slurm job id is not printed: `srun` does not hand it to blq.
+
+### Changed — the first output of a failing run states the errors
+
+- The `blq run` / `blq exec` failure report now starts with `N distinct errors, M failed tests (one cause can give several errors)`, then one line for each error (`error 1 (2 tests): ...`): its message, the failing tests under it (cut with `+K more`), and for a pytest setup error the fixture. About 2,000 bytes at most; the 12,000-byte cap, the full failure list and the single status line are unchanged. An agent no longer needs `blq errors` or a filtered re-run to count the errors. blq groups by error text, so it counts distinct errors, not root causes.
+
 ### Fixed — setup-error block of a test name in two files
 
 - The report block of a pytest setup error showed the section of another test when two files had a test of the same name (pytest's `ERROR at setup of <name>` has no file). The n-th setup error with a name now gets the n-th section with that name; if the counts differ, no section is shown and the summary line is used.

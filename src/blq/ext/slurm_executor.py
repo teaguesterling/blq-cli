@@ -120,6 +120,8 @@ class SlurmExecutor:
         self._quiet = quiet
         self._live_output_path = live_output_path
         self._local = LocalExecutor(quiet=quiet, live_output_path=live_output_path, columns=columns)
+        #: The route the run took; differs from `route` after a fallback to local.
+        self.taken = route
 
     def execute(self, spec: CommandSpec) -> ExecutionResult:
         if self._route.kind == "slurm" and self._route.resources is not None:
@@ -140,6 +142,7 @@ class SlurmExecutor:
             and result.exit_code > 0
             and _UNABLE_TO_CONTACT.fullmatch(result.output.strip())
         ):
+            self.taken = Route("local", "Slurm controller unreachable", warn=True)
             return self._execute_local(
                 spec, "[blq] Slurm unavailable, running locally: controller unreachable"
             )
