@@ -1404,7 +1404,10 @@ def _print_registered(registered: dict[str, Any]) -> None:
     items = list(registered.items())
     print("Registered commands:", file=sys.stderr)
     for name, cmd in items[:_LIST_MAX]:
-        print(f"  {name}  {one_line(cmd.cmd, COMMAND_COLUMN_WIDTH)}", file=sys.stderr)
+        print(
+            f"  {one_line(name, COMMAND_COLUMN_WIDTH)}  {one_line(cmd.cmd, COMMAND_COLUMN_WIDTH)}",
+            file=sys.stderr,
+        )
     if len(items) > _LIST_MAX:
         print(f"  ... and {len(items) - _LIST_MAX} more (blq commands)", file=sys.stderr)
 
@@ -1523,7 +1526,7 @@ def cmd_run(args: argparse.Namespace) -> None:
 
     elif getattr(args, "register", False):
         # --register flag: register this command and run it
-        cmd_str = " ".join(args.command)
+        cmd_str = args.command[0] if len(args.command) == 1 else shlex.join(args.command)
         registered_commands[cmd_name] = RegisteredCommand(
             name=cmd_name,
             cmd=cmd_str,

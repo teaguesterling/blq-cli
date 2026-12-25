@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed — `blq run` list and `-R` (follow-ups of #78)
+
+- The registered name in the `blq run` list is cut to one printable line like the command beside it.
+- `blq run -R echo 'a b' /x` registers `echo 'a b' /x` (`shlex.join`); it registered `echo a b /x` before. One argument (`-R "make test"`) is kept as typed.
+
 ### Added — `blq run` says where the run went
 
 - `blq run` and `blq exec` print one line on stderr: `route: slurm partition=P cpus=C mem=M`, or `route: local (reason)` (no Slurm policy, directory outside the Slurm roots, command opted out, already inside a job, queue down). Before, a run outside the Slurm roots ran locally and said nothing. The Slurm job id is not printed: `srun` does not hand it to blq.
