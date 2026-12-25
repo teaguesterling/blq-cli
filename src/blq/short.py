@@ -171,18 +171,23 @@ def _setup_section(
     return [row.rstrip() for row in log_lines[index:end]]
 
 
-_FIXTURE = re.compile(r"^\s*def (\w+)\(|fixture '(\w+)' not found")
+_FIXTURE_NAME = re.compile(r"<FixtureDef argname='(\w+)'|fixture '(\w+)' not found")
+_DEF = re.compile(r"^\s*def (\w+)\(")
 
 
 def _fixture(log_lines: Sequence[str], events: Sequence[EventSummary], event: EventSummary) -> str:
-    """The fixture of a setup error: the `def` of the section's fixture, or the missing name."""
+    """The fixture of a setup error: the name pytest prints (`FixtureDef argname=`, or `fixture
+    'x' not found`), else the last `def` of the section (the innermost frame, below plugin frames).
+    """
     if not _is_setup_error(log_lines, event):
         return ""
-    for row in _setup_section(log_lines, events, event):
-        found = _FIXTURE.search(row)
+    rows = _setup_section(log_lines, events, event)
+    for row in rows:
+        found = _FIXTURE_NAME.search(row)
         if found:
             return found.group(1) or found.group(2)
-    return ""
+    defs = [m.group(1) for row in rows if (m := _DEF.match(row))]
+    return defs[-1] if defs else ""
 
 
 def _groups(
@@ -199,7 +204,7 @@ def _groups(
 def _causes(
     log_lines: Sequence[str], events: Sequence[EventSummary], ids: Mapping[int, str]
 ) -> list[str]:
-    """The count of root causes, then a line for each: its tests and, for a setup error, its fixture.
+    """The count of root causes, then one line per cause: its tests and, for setup, its fixture.
 
     At most about CAUSE_BYTES in all; a cut list of tests ends with the number left out.
     """

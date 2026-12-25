@@ -5,14 +5,15 @@ at 1.13 x the plain cost because agents re-read the store after the first output
 import re
 
 import pytest
-from .test_short_report import forty, make_project, run_tests  # noqa: F401
+
+from .test_short_report import forty, make_project, run_tests  # noqa: F401, F811
 
 
 def cause_lines(out):
     return [ln for ln in out.splitlines() if re.match(r"cause \d+ \(\d+ tests?\)", ln)]
 
 
-def test_first_output_counts_root_causes_and_names_the_tests_under_each(forty):
+def test_first_output_counts_causes_and_names_their_tests(forty):  # noqa: F811
     done = run_tests(forty)
 
     assert "6 root causes, 40 failed tests" in done.stdout.splitlines(), done.stdout
@@ -58,3 +59,37 @@ def many2(tmp_path):
         body += f"def test_c{t}():\n    amount = {t}\n    month_day(2, 31)\n\n\n"
     (path / "tests" / "test_big.py").write_text(body)
     return path
+
+
+def test_the_fixture_is_the_one_pytest_names_not_a_plugin_frame_above_it():
+    from blq.commands.core import EventSummary
+    from blq.short import _fixture
+
+    log = [
+        "_____ ERROR at setup of test_c0 _____",
+        "",
+        "fixturedef = <FixtureDef argname='db' scope='function' baseid='.'>",
+        "",
+        "    def pytest_fixture_setup(fixturedef, request):",
+        ">       return (yield)",
+        "",
+        "    @pytest.fixture",
+        "    def db():",
+        ">       raise RuntimeError('db down')",
+        "E       RuntimeError: db down",
+        "=========== short test summary info ===========",
+        "ERROR tests/test_s2.py::test_c0 - RuntimeError: db down",
+    ]
+    event = EventSummary(
+        ref="t:1:1",
+        severity="error",
+        ref_file="conftest.py",
+        ref_line=6,
+        ref_column=None,
+        message="RuntimeError: db down",
+        test_name="test_c0",
+        log_line_start=13,
+        log_line_end=13,
+    )
+
+    assert _fixture(log, [event], event) == "db"

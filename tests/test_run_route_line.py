@@ -13,7 +13,11 @@ from blq.ext.slurm_policy import Route, SlurmResources, route_line
 
 
 def run_exec(project, home, *args):
-    env = {k: v for k, v in os.environ.items() if k not in ("COLUMNS", "BLQ_DISPLAY", "BLQ_ACTIVE_ROOT", "SLURM_JOB_ID")}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("COLUMNS", "BLQ_DISPLAY", "BLQ_ACTIVE_ROOT", "SLURM_JOB_ID")
+    }
     env.update(HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"))
     return subprocess.run(
         [sys.executable, "-m", "blq", "exec", "--name", "t", *args],
