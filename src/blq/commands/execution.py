@@ -54,7 +54,7 @@ from blq.ext.discovery import load_extensions, order_extensions
 from blq.ext.local_executor import LocalExecutor
 from blq.ext.pipeline import run_pipeline
 from blq.ext.slurm_executor import SlurmExecutor, memory_capped, srun_command
-from blq.ext.slurm_policy import decide_route, load_policy, route_line
+from blq.ext.slurm_policy import Route, decide_route, load_policy, route_line
 from blq.locks import LockHeldError, acquire_lock, release_lock
 from blq.output import COMMAND_COLUMN_WIDTH, one_line
 from blq.short import DISPLAY_MODES, resolve_display, run_report
@@ -568,10 +568,16 @@ def _execute_with_live_output(
         executor: Executor
         policy = load_policy()
         route = decide_route(policy, cmd_spec.cwd, slurm, {**os.environ, **cmd_spec.env})
-        if announce or not quiet:
+        show_route = announce or not quiet
+
+        def route_text(taken: Route) -> str:
             # No policy file: the Slurm feature is not set up, so the line does not name it
-            line = "route: local (no routing policy)" if policy is None else route_line(route)
-            print(line, file=sys.stderr)
+            return "route: local (no routing policy)" if policy is None else route_line(taken)
+
+        # A local route is known now; a Slurm route can still fall back, so it is printed
+        # after the run, from the route the executor took.
+        if show_route and route.kind == "local":
+            print(route_text(route), file=sys.stderr)
         if policy is None:
             executor = LocalExecutor(
                 quiet=quiet, live_output_path=live_output_path, columns=columns
@@ -603,6 +609,9 @@ def _execute_with_live_output(
 
         if announcer:
             announcer.cancel()
+        if show_route and route.kind != "local":
+            taken = executor.taken if isinstance(executor, SlurmExecutor) else route
+            print(route_text(taken), file=sys.stderr)
 
         # Update PID in live metadata (filesystem) and DB
         if exec_result.pid is not None:
@@ -1301,9 +1310,11 @@ def _route_no_capture(command: str, slurm: bool | dict[str, Any] | None) -> str:
     """Return `command`, wrapped in `srun` if the Slurm route says so."""
     policy = load_policy()
     if policy is None:
+        print("route: local (no routing policy)", file=sys.stderr)
         return command
     cwd = Path.cwd()
     route = decide_route(policy, cwd, slurm, os.environ)
+    print(route_line(route), file=sys.stderr)
     if route.kind == "slurm" and route.resources is not None:
         return srun_command(command, cwd, route.resources, uuid.uuid4().hex, None)
     if route.warn:

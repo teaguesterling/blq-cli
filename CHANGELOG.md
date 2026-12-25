@@ -9,7 +9,7 @@
 
 ### Added — `blq run` says where the run went
 
-- `blq run` and `blq exec` print one line on stderr: `route: slurm partition=P cpus=C mem=M`, or `route: local (reason)` (no routing policy file, directory outside the Slurm roots, command opted out, already inside a job, queue down). Before, a run outside the Slurm roots ran locally and said nothing. The Slurm job id is not printed: `srun` does not hand it to blq.
+- `blq run` and `blq exec` print one line on stderr: `route: slurm partition=P cpus=C mem=M`, or `route: local (reason)` (no routing policy file, directory outside the Slurm roots, command opted out, already inside a job, queue down). Before, a run outside the Slurm roots ran locally and said nothing. The line states the route the run took: when `srun` cannot reach the controller and blq runs the command locally, it prints `route: local (Slurm controller unreachable)`, after the run, and no `route: slurm` line. A Slurm run prints its line after the run too. `blq run --no-capture` prints the line as well. The Slurm job id is not printed: `srun` does not hand it to blq.
 
 ### Changed — the first output of a failing run states the causes
 
