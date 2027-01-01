@@ -15,6 +15,7 @@ import sys
 import time
 from collections.abc import Sequence
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import duckdb
 
@@ -235,6 +236,8 @@ def cmd_info(args: argparse.Namespace) -> None:
         run_data["status"] = run_status
 
         # Handle --tail, --head, or --follow
+        if follow:
+            store.close()  # no database lock while we follow
         if tail_lines or head_lines or follow:
             _show_run_output(
                 config=config,
@@ -294,6 +297,50 @@ def _show_run_output(
         bird_store.close()
 
 
+def _follow_live_output(lq_dir: Path, attempt_id: str, tail_lines: int | None) -> None:
+    """Print a live run's output until it ends. Holds no database lock while it waits.
+
+    The live folder exists for as long as the run is pending, so the wait looks at the
+    folder. The database is opened once, at the end, to read the status.
+    """
+    live_dir = lq_dir / "live" / attempt_id
+    live_path = live_dir / "combined.log"
+    if not live_path.exists():
+        print("(no output yet)", file=sys.stderr)
+        return
+
+    try:
+        with open(live_path) as f:
+            if tail_lines:
+                for line in f.readlines()[-tail_lines:]:
+                    sys.stdout.write(line)
+            else:
+                for line in f:
+                    sys.stdout.write(line)
+            sys.stdout.flush()
+
+            print("\n--- Following output (Ctrl+C to stop) ---", file=sys.stderr)
+            while True:
+                line = f.readline()
+                if line:
+                    sys.stdout.write(line)
+                    sys.stdout.flush()
+                elif live_dir.exists():
+                    time.sleep(0.1)
+                else:
+                    # The run ended and its live folder is gone. Our open file still reads
+                    # what was appended after the last read.
+                    for line in f:
+                        sys.stdout.write(line)
+                    sys.stdout.flush()
+                    with BirdStore.open_with_retry(lq_dir, read_only=True) as end_store:
+                        status = end_store.get_attempt_status(attempt_id)
+                    print(f"\n--- Command finished (status: {status}) ---", file=sys.stderr)
+                    break
+    except KeyboardInterrupt:
+        print("\n--- Stopped following ---", file=sys.stderr)
+
+
 def _show_live_output(
     store: BirdStore,
     attempt_id: str,
@@ -314,42 +361,11 @@ def _show_live_output(
     print("-" * 60, file=sys.stderr)
 
     if follow:
-        # Stream output like tail -f
-        live_path = store.get_live_output_path(attempt_id, "combined")
-        if not live_path.exists():
-            print("(no output yet)", file=sys.stderr)
-            return
-
-        try:
-            with open(live_path) as f:
-                # First print existing content
-                if tail_lines:
-                    # Read all, then show tail
-                    lines = f.readlines()
-                    for line in lines[-tail_lines:]:
-                        sys.stdout.write(line)
-                else:
-                    # Print all existing content
-                    for line in f:
-                        sys.stdout.write(line)
-                sys.stdout.flush()
-
-                # Then follow new content
-                print("\n--- Following output (Ctrl+C to stop) ---", file=sys.stderr)
-                while True:
-                    line = f.readline()
-                    if line:
-                        sys.stdout.write(line)
-                        sys.stdout.flush()
-                    else:
-                        # Check if command is still running
-                        status = store.get_attempt_status(attempt_id)
-                        if status != "pending":
-                            print(f"\n--- Command finished (status: {status}) ---", file=sys.stderr)
-                            break
-                        time.sleep(0.1)
-        except KeyboardInterrupt:
-            print("\n--- Stopped following ---", file=sys.stderr)
+        # Stream output like tail -f. The run must be able to open the database to store
+        # its outcome, so no store stays open while we wait.
+        lq_dir = Path(store._lq_dir)
+        store.close()
+        _follow_live_output(lq_dir, attempt_id, tail_lines)
     else:
         # Just read current content
         content = store.read_live_output(attempt_id, "combined")
@@ -675,6 +691,9 @@ def cmd_output(args: argparse.Namespace) -> None:
         if not attempt_id:
             print("Error: No attempt ID found for this run", file=sys.stderr)
             sys.exit(1)
+
+        if follow:
+            store.close()  # no database lock while we follow
 
         bird_store = BirdStore.open_with_retry(config.lq_dir)
 

@@ -468,6 +468,9 @@ def _execute_with_live_output(
         client_id=client_id,
         timestamp=started_at,
         executable=executable_path,
+        # blq's own pid: alive as long as the run is, on the local and the Slurm route. The
+        # command's pid replaces it when the command ends.
+        pid=os.getpid(),
         format_hint=format_hint if format_hint != "auto" else None,
         hostname=hostname,
         tag=source_name,

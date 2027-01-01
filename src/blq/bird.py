@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import random
+import socket
 import time
 import uuid
 from collections.abc import Callable
@@ -138,6 +139,10 @@ def retry_on_lock(
 # the schema file and the migrations agree on.)
 
 # Storage thresholds (per BIRD spec)
+# A pending attempt with no pid, or a pid recorded on another host, cannot be checked here.
+# It is marked orphaned only after this age (a Slurm `long` run is 24 h at most).
+UNVERIFIABLE_STALE_SECONDS = 86400.0
+
 DEFAULT_INLINE_THRESHOLD = 4096  # 4KB - outputs smaller than this are stored inline
 MAX_INLINE_THRESHOLD = 1048576  # 1MB - max recommended for inline storage per spec
 
@@ -1290,8 +1295,13 @@ class BirdStore:
 
         An attempt is considered stale if:
         1. It has no outcome record (pending)
-        2. Its PID is no longer running
-        3. It started more than min_age_seconds ago (to avoid race conditions)
+        2. It started more than min_age_seconds ago (to avoid race conditions)
+        3. Its PID, recorded on this host, is no longer running
+
+        While a run is live, ``pid`` is the pid of the blq process that runs it. A pid
+        proves nothing when it is missing (a row from before blq wrote it) or was recorded
+        on another host (a shared folder). Those rows are stale only after
+        UNVERIFIABLE_STALE_SECONDS.
 
         Args:
             min_age_seconds: Minimum age in seconds before considering stale
@@ -1308,15 +1318,17 @@ class BirdStore:
                 a.pid,
                 a.source_name,
                 a.cmd,
-                EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - a.timestamp)) AS age_seconds
+                EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - a.timestamp)) AS age_seconds,
+                a.hostname
             FROM attempts a
             WHERE NOT EXISTS (SELECT 1 FROM outcomes o WHERE o.attempt_id = a.id)
             ORDER BY a.timestamp DESC
             """
         ).fetchall()
 
-        columns = ["id", "timestamp", "pid", "source_name", "cmd", "age_seconds"]
+        columns = ["id", "timestamp", "pid", "source_name", "cmd", "age_seconds", "hostname"]
         stale = []
+        here = socket.gethostname()
 
         for row in result:
             attempt = dict(zip(columns, row))
@@ -1326,9 +1338,12 @@ class BirdStore:
             if age < min_age_seconds:
                 continue
 
-            # Check if PID is still running
             pid = attempt["pid"]
-            if not self.is_pid_running(pid):
+            other_host = attempt["hostname"] not in (None, here)
+            if pid is None or other_host:
+                if age >= max(min_age_seconds, UNVERIFIABLE_STALE_SECONDS):
+                    stale.append(attempt)
+            elif not self.is_pid_running(pid):
                 stale.append(attempt)
 
         return stale
