@@ -309,34 +309,46 @@ def _follow_live_output(lq_dir: Path, attempt_id: str, tail_lines: int | None) -
         print("(no output yet)", file=sys.stderr)
         return
 
-    try:
-        with open(live_path) as f:
-            if tail_lines:
-                for line in f.readlines()[-tail_lines:]:
-                    sys.stdout.write(line)
-            else:
-                for line in f:
-                    sys.stdout.write(line)
-            sys.stdout.flush()
+    import codecs
 
-            print("\n--- Following output (Ctrl+C to stop) ---", file=sys.stderr)
-            while True:
-                line = f.readline()
-                if line:
-                    sys.stdout.write(line)
-                    sys.stdout.flush()
-                elif live_dir.exists():
-                    time.sleep(0.1)
-                else:
-                    # The run ended and its live folder is gone. Our open file still reads
-                    # what was appended after the last read.
-                    for line in f:
-                        sys.stdout.write(line)
-                    sys.stdout.flush()
-                    with BirdStore.open_with_retry(lq_dir, read_only=True) as end_store:
-                        status = end_store.get_attempt_status(attempt_id)
-                    print(f"\n--- Command finished (status: {status}) ---", file=sys.stderr)
-                    break
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    offset = 0
+
+    def read_new() -> str:
+        # Open, read and close at each poll: a file held open while the run removes its live
+        # folder leaves a stray file behind on NFS, and the folder cannot be removed.
+        nonlocal offset
+        try:
+            with open(live_path, "rb") as f:
+                f.seek(offset)
+                data = f.read()
+        except FileNotFoundError:
+            return ""
+        offset += len(data)
+        return decoder.decode(data)
+
+    try:
+        first = read_new()
+        if tail_lines:
+            first = "".join(first.splitlines(keepends=True)[-tail_lines:])
+        sys.stdout.write(first)
+        sys.stdout.flush()
+
+        print("\n--- Following output (Ctrl+C to stop) ---", file=sys.stderr)
+        while True:
+            alive = live_dir.exists()
+            new = read_new()
+            if new:
+                sys.stdout.write(new)
+                sys.stdout.flush()
+            elif alive:
+                time.sleep(0.1)
+            else:
+                # The run ended and its live folder is gone (the log is in storage).
+                with BirdStore.open_with_retry(lq_dir, read_only=True) as end_store:
+                    status = end_store.get_attempt_status(attempt_id)
+                print(f"\n--- Command finished (status: {status}) ---", file=sys.stderr)
+                break
     except KeyboardInterrupt:
         print("\n--- Stopped following ---", file=sys.stderr)
 
