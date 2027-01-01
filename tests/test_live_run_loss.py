@@ -86,18 +86,49 @@ def test_clean_orphans_leaves_a_live_run_and_its_exit_code_is_stored(proj, tmp_p
 
 
 def test_a_killed_blq_is_still_orphaned(proj, tmp_path):
-    run = start(proj, tmp_path, "exec", "--", "sh", "-c", "sleep 31")
+    pidfile = tmp_path / "cmd.pid"
+    run = start(proj, tmp_path, "exec", "--", "sh", "-c", f"echo $$ > {pidfile}; exec sleep 31")
     wait_pending(proj)
     time.sleep(1.2)
     os.kill(run.pid, signal.SIGKILL)
     run.wait(timeout=10)
+    try:
+        cleaned = blq(proj, tmp_path, "clean", "orphans", "--min-age", "1")
+        assert "Marked 1 run(s) as orphaned" in cleaned.stdout, cleaned.stdout
+    finally:
+        # the command outlives its killed parent: stop only the pid it wrote
+        os.kill(int(pidfile.read_text()), signal.SIGKILL)
+
+
+SLOW_PARSE = """
+import sys, time, runpy
+import blq.commands.execution as e
+orig = e._parse_run
+def slow(*a, **k):
+    time.sleep(5)
+    return orig(*a, **k)
+e._parse_run = slow
+sys.argv = ["blq", *sys.argv[1:]]
+runpy.run_module("blq", run_name="__main__")
+"""
+
+
+def test_a_run_is_not_orphaned_while_its_output_is_parsed(proj, tmp_path):
+    """The command has ended (its pid is dead), the outcome is not stored yet."""
+    run = subprocess.Popen(
+        [sys.executable, "-c", SLOW_PARSE, "exec", "--", "sh", "-c", "echo hi; exit 3"],
+        cwd=proj,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env_for(tmp_path),
+    )
+    wait_pending(proj)
+    time.sleep(2)  # the command is long gone; the parse sleeps for 5 s
     cleaned = blq(proj, tmp_path, "clean", "orphans", "--min-age", "1")
-    assert "Marked 1 run(s) as orphaned" in cleaned.stdout, cleaned.stdout
-    # the command outlives its killed parent: stop that one process by its own pid
-    ps = subprocess.run(["ps", "-eo", "pid,args"], capture_output=True, text=True)
-    for line in ps.stdout.splitlines():
-        if line.strip().endswith("sleep 31"):
-            os.kill(int(line.split()[0]), signal.SIGKILL)
+    assert "Marked" not in cleaned.stdout, cleaned.stdout
+    out, err = run.communicate(timeout=30)
+    assert run.returncode == 3, err[-600:]
 
 
 def _pending(proj, **kw):
