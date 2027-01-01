@@ -716,7 +716,12 @@ def _execute_with_live_output(
             )
             store.write_outcome(outcome)
             if process_pid is not None:
-                store.update_attempt_pid(attempt_id, process_pid)
+                try:
+                    store.update_attempt_pid(attempt_id, process_pid)
+                except Exception:
+                    # Safe to ignore: the outcome is stored, so the row is no longer
+                    # pending. The pid is only information by now (the base ignored it too).
+                    pass
 
             # Also write to invocations table for backward compatibility
             # (blq_events_flat joins events with invocations, not attempts)
