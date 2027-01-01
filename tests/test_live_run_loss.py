@@ -186,3 +186,30 @@ def test_follow_holds_no_lock_and_the_run_keeps_its_result(proj, tmp_path):
     assert "first" in fout and "last" in fout, (fout, ferr[-400:])
     done = blq(proj, tmp_path, "output", "sh:1", "--tail", "5")
     assert "last" in done.stdout, done.stdout
+
+
+PID_RAISES = """
+import sys, runpy
+from blq.bird import BirdStore
+def boom(self, attempt_id, pid):
+    raise RuntimeError("pid update failed")
+BirdStore.update_attempt_pid = boom
+sys.argv = ["blq", *sys.argv[1:]]
+runpy.run_module("blq", run_name="__main__")
+"""
+
+
+def test_a_failed_pid_update_does_not_lose_the_run(proj, tmp_path):
+    """By then the outcome is stored; the pid is only information."""
+    run = subprocess.run(
+        [sys.executable, "-c", PID_RAISES, "exec", "--", "sh", "-c", "echo hi; exit 3"],
+        cwd=proj,
+        capture_output=True,
+        text=True,
+        env=env_for(tmp_path),
+        timeout=60,
+    )
+    assert run.returncode == 3, run.stderr[-600:]
+    out = blq(proj, tmp_path, "output", "sh:1", "--tail", "5")
+    assert "hi" in out.stdout, (out.stdout, out.stderr[-300:])
+    assert list((proj / ".bird" / "live").iterdir()) == []
