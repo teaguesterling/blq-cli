@@ -94,7 +94,8 @@ def test_a_killed_blq_is_still_orphaned(proj, tmp_path):
     cleaned = blq(proj, tmp_path, "clean", "orphans", "--min-age", "1")
     assert "Marked 1 run(s) as orphaned" in cleaned.stdout, cleaned.stdout
     # the command outlives its killed parent: stop that one process by its own pid
-    for line in subprocess.run(["ps", "-eo", "pid,args"], capture_output=True, text=True).stdout.splitlines():
+    ps = subprocess.run(["ps", "-eo", "pid,args"], capture_output=True, text=True)
+    for line in ps.stdout.splitlines():
         if line.strip().endswith("sleep 31"):
             os.kill(int(line.split()[0]), signal.SIGKILL)
 
