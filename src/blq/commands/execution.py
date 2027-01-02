@@ -468,6 +468,9 @@ def _execute_with_live_output(
         client_id=client_id,
         timestamp=started_at,
         executable=executable_path,
+        # blq's own pid: alive as long as the run is, on the local and the Slurm route. The
+        # command's pid replaces it when the command ends.
+        pid=os.getpid(),
         format_hint=format_hint if format_hint != "auto" else None,
         hostname=hostname,
         tag=source_name,
@@ -616,7 +619,7 @@ def _execute_with_live_output(
             taken = executor.taken if isinstance(executor, SlurmExecutor) else route
             print(route_text(taken), file=sys.stderr)
 
-        # Update PID in live metadata (filesystem) and DB
+        # Update PID in live metadata (filesystem)
         if exec_result.pid is not None:
             # Write to live metadata first (filesystem fallback)
             try:
@@ -629,12 +632,8 @@ def _execute_with_live_output(
                     meta_path.write_text(json_mod.dumps(meta))
             except Exception:
                 pass  # Best-effort filesystem write
-            # Then update DB (brief lock)
-            try:
-                with BirdStore.open_with_retry(lq_dir, max_retries=3) as pid_store:
-                    pid_store.update_attempt_pid(attempt_id, exec_result.pid)
-            except Exception:
-                pass  # Non-critical — PID is also in live metadata
+            # The DB row keeps blq's pid until the outcome is stored (Window 2), so a
+            # pending row never holds the pid of a command that has ended.
 
         # Extract results for the rest of the function
         exit_code = exec_result.exit_code
@@ -716,6 +715,13 @@ def _execute_with_live_output(
                 timeout=timed_out,
             )
             store.write_outcome(outcome)
+            if process_pid is not None:
+                try:
+                    store.update_attempt_pid(attempt_id, process_pid)
+                except Exception:
+                    # Safe to ignore: the outcome is stored, so the row is no longer
+                    # pending. The pid is only information by now (the base ignored it too).
+                    pass
 
             # Also write to invocations table for backward compatibility
             # (blq_events_flat joins events with invocations, not attempts)
